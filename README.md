@@ -13,6 +13,7 @@
 | [CI/CD](docs/CI-CD.md) | 自動テスト・マイグレーション・公開・復旧 |
 | [確認結果](docs/VERIFICATION.md) | 動作確認の範囲と実行記録 |
 | [作問ガイド](docs/QUESTION_AUTHORING.md) | 問題収集・作成・添削の基準、abc本戦の分析、別解の設計 |
+| [問題文生成指示書](docs/QUESTION_GENERATION_PROMPT.md) | 早押しクイズの文型・制約・文体・自己チェック・大量生成時の品質保証 |
 | [AGENTS.md](AGENTS.md) | 別チャット・エージェント向けの読む順番と作業上の注意 |
 
 ## できること
