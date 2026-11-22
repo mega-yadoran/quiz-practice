@@ -17,6 +17,7 @@
 | `migrations/` | D1のSQLマイグレーション |
 | `tests/core.test.ts` | 判定・CSV・認証の単体テスト |
 | `scripts/integration.mjs` | 専用ポート・独立したローカルD1を使う統合テスト |
+| `scripts/quiz-lint.ts`, `scripts/quiz-lint/` | 作問リンタ（`npm run lint:questions`）。開発用で、Workerには含めない |
 | `scripts/check-production.mjs` | 未認証の画面・API・静的ファイルがAccessへ誘導されるか確認 |
 | `deploy/` | 初期設定時に使ったAccessアプリ・メール認証の定義。通常のデプロイで自動適用はされない |
 

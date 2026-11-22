@@ -84,6 +84,7 @@ GitHub: https://github.com/mega-yadoran/quiz-practice
 変更内容に応じて確認する:
 
 - 判定・CSV・認証: `npm test`。
+- 作成・添削した問題CSV: `npm run lint:questions -- <CSV>`（基準は作問ガイド）。
 - 画面・型: `npm run build` と必要な画面操作。
 - API・D1・出題・マイグレーション: ビルド後に `npm run test:integration`。
 - Workerの公開設定: `npm run check:deploy`。
