@@ -18,8 +18,10 @@ export type Question = z.infer<typeof questionSchema>;
 export type QuestionRow = Question & { hidden: boolean; favorite: boolean; created_at: string; updated_at: string };
 
 // Preserve internal spaces, punctuation and kana differences unless explicitly registered.
+// The one exception is the two Japanese quotation styles: 『』 and 「」 (half-width ｢｣ become 「」 under NFKC)
+// mark the same thing in a title such as 組曲『ニコニコ動画』, so a player who types either form is not marked wrong.
 export function normalizeAnswer(value: string): string {
-  return value.normalize('NFKC').trim().toLowerCase();
+  return value.normalize('NFKC').trim().toLowerCase().replace(/「/g, '『').replace(/」/g, '』');
 }
 export function isCorrect(value: string, question: Pick<Question, 'answer' | 'aliases'>): boolean {
   const normalized = normalizeAnswer(value);

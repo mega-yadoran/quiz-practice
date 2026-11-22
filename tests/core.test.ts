@@ -13,6 +13,13 @@ describe('回答の照合', () => {
     expect(isCorrect('ふじさん', { answer: '富士山', aliases: ['ふじさん'] })).toBe(true);
     expect(isCorrect('富士', { answer: '富士山', aliases: [] })).toBe(false);
   });
+  it('『』と「」（半角の｢｣も）は同じかぎ括弧として扱い、括弧の有無は区別する', () => {
+    const q = { answer: '組曲『ニコニコ動画』', aliases: [] };
+    expect(isCorrect('組曲「ニコニコ動画」', q)).toBe(true);
+    expect(isCorrect('組曲｢ニコニコ動画｣', q)).toBe(true);
+    expect(isCorrect('組曲ニコニコ動画', q)).toBe(false);
+    expect(judgeAnswer('「千と千尋」', { answer: '『千と千尋』', aliases: [], retryAliases: [] })).toBe('correct');
+  });
   it('空白のみの回答、部分一致、内部のスペース違いを通さない', () => {
     expect(isCorrect('　', { answer: '富士山', aliases: [] })).toBe(false);
     expect(isCorrect('NewYork', { answer: 'New York', aliases: [] })).toBe(false);
