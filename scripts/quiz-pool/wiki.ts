@@ -145,6 +145,35 @@ export async function lookupAnswers(items: { answer: string; aliases?: string[];
 }
 
 /**
+ * 記事から出ているリンク先（標準名前空間の記事名）を、元の記事名（リダイレクト解決後）ごとに返す。
+ * 50記事ずつまとめて引き、続きは continue で取る（1回の応答は全記事合わせて最大500リンク）。
+ */
+export async function linksOf(titles: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  for (let i = 0; i < titles.length; i += 50) {
+    const batch = titles.slice(i, i + 50);
+    let cont: Record<string, string> | undefined = {};
+    while (cont) {
+      const url = 'https://ja.wikipedia.org/w/api.php?' + new URLSearchParams({
+        action: 'query', format: 'json', formatversion: '2', redirects: '1', prop: 'links', plnamespace: '0', pllimit: 'max', titles: batch.join('|'), ...cont,
+      });
+      const data = await getJson(url) as { continue?: Record<string, string>; query?: { pages?: { title: string; missing?: boolean; links?: { title: string }[] }[] } } | null;
+      for (const p of data?.query?.pages ?? []) {
+        if (p.missing) continue;
+        out.set(p.title, [...(out.get(p.title) ?? []), ...(p.links ?? []).map(l => l.title)]);
+      }
+      cont = data?.continue;
+    }
+  }
+  return out;
+}
+
+/** 芋づる式の候補から外す記事名（年号・日付・世紀・一覧・数字だけ） */
+export function isGenericTitle(title: string): boolean {
+  return /^\d+(年|年代|世紀)|^\d+月\d+日$|一覧|^[\d０-９]+$|\(識別子\)$|^コトバンク$/.test(title);
+}
+
+/**
  * 本文から読む部分を選ぶ。keywords がなければ先頭から maxChars 字。
  * keywords があれば、冒頭の段落（記事の要約）と、どれかの語を含む段落だけを順に並べる（読む量を減らす）。
  */

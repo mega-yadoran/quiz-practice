@@ -4,14 +4,15 @@
 //   npm run quiz:pool -- calibrate                         登録済みの答えの閲覧数から難易度の目安を作る
 //   npm run quiz:pool -- genres [語]                       ジャンル一覧（語を含むものだけ）
 //   npm run quiz:pool -- examples <大ジャンル> [小ジャンル] [--n 20] [--level standard]   粒度の見本（答えだけ）
+//   npm run quiz:pool -- expand <大ジャンル> [小ジャンル] [--seeds 12] [--control 12] [--seed 記事名]... [--n 60]   abcの答えの記事のリンク先から候補の種を集める
 //   npm run quiz:pool -- check <候補.json> [--level standard] [--n 10] [--exclude <CSV>...]  候補の除外・難易度判定・選定
 //   npm run quiz:pool -- facts <記事名>... [--chars 6000] [--grep 語,語]   作問・事実確認用にWikipediaの本文を表示（--grep で要約と該当段落だけ）
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseQuestionsCsv } from '../shared/csv';
 import genres from './quiz-pool/genres.json';
-import { answerKey, bandOf, buildIndex, checkCandidates, levelNames, levelOf, localReasons, mergeIndex, selectDiverse, type Candidate, type IndexEntry, type Level, type Thresholds } from './quiz-pool/pool';
-import { articleTexts, dataDir, lookupAnswers, viewsPeriod, wikiStats } from './quiz-pool/wiki';
+import { answerKey, bandOf, buildIndex, checkCandidates, inLevelRange, localReasons, mergeIndex, percentileOf, selectDiverse, type Candidate, type IndexEntry, type Level, type Thresholds } from './quiz-pool/pool';
+import { articleTexts, dataDir, isGenericTitle, linksOf, lookupAnswers, titleCandidates, viewsPeriod, wikiStats } from './quiz-pool/wiki';
 
 const indexFile = path.join(dataDir, 'answer-index.json');
 const calibrationFile = path.join(dataDir, 'calibration.json');
@@ -43,6 +44,15 @@ function csvFiles(dir: string): string[] {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(d => d.isDirectory() ? csvFiles(path.join(dir, d.name)) : d.name.endsWith('.csv') ? [path.join(dir, d.name)] : []);
 }
+
+/** 既出の答え：索引（手元の問題集）、作問済み・出題済みの outputs/ と作業フォルダー（runs/、Git対象外）のCSV、--exclude のCSV */
+function usedAnswers(index: IndexEntry[], excludes: string[] = []): Set<string> {
+  const used = new Set<string>();
+  for (const e of index) for (const a of [e.answer, ...e.aliases]) used.add(answerKey(a));
+  for (const csv of [...csvFiles('outputs'), ...csvFiles(path.join(dataDir, 'runs')), ...excludes]) for (const q of readQuestions(csv)) for (const a of [q.answer, ...q.aliases]) used.add(answerKey(a));
+  return used;
+}
+const shuffle = <T>(list: T[]) => list.map(x => [Math.random(), x] as const).sort((a, b) => a[0] - b[0]).map(x => x[1]);
 
 async function main(args: string[]): Promise<void> {
   const command = args.shift();
@@ -104,11 +114,47 @@ async function main(args: string[]): Promise<void> {
     let pool = index.filter(e => e.major === major && (!minor || e.minor === minor));
     if (level) {
       if (!t) throw new Error('--level を使うには先に calibrate を実行してください');
-      pool = pool.filter(e => levelOf(t.views[answerKey(e.answer)] ?? null, e.major, t) === level);
+      pool = pool.filter(e => inLevelRange(percentileOf(t.views[answerKey(e.answer)] ?? null, e.major, t), level));
     }
     const shuffled = pool.map(e => [Math.random(), e] as const).sort((a, b) => a[0] - b[0]).map(x => x[1]).slice(0, n);
     for (const e of shuffled) console.log(`${e.answer}\t${e.minor}\t${e.type}`);
     if (!shuffled.length) console.log('該当する答えがありません。大ジャンルだけで探すか、genres で名前を確認してください');
+    return;
+  }
+
+  if (command === 'expand') {
+    // abcの答え（またはテーマの記事）の記事からリンク先を集め、私の知識に頼らない候補の種にする
+    const n = Number(option(args, '--n') ?? 60);
+    const explicit = options(args, '--seed');
+    const seedCount = Number(option(args, '--seeds') ?? (explicit.length ? 0 : 12));
+    const controlCount = Number(option(args, '--control') ?? 12);
+    const [major, minor] = args;
+    if (!major && !explicit.length) throw new Error('expand <大ジャンル> [小ジャンル] [--seeds 12] [--seed 記事名]... の形で指定してください');
+    const pool = major ? index.filter(e => e.major === major && (!minor || e.minor === minor)) : [];
+    const firstTitle = (e: IndexEntry) => titleCandidates(e.answer, e.aliases)[0];
+    const seeds = [...explicit, ...shuffle(pool).slice(0, seedCount).map(firstTitle).filter(Boolean)];
+    // 対照：ほかの大ジャンルのabcの答え。こちらにもリンクされる記事（出版社・元号・地名など）はジャンルの答えにならないので外す
+    const controls = shuffle(index.filter(e => e.major !== major)).slice(0, controlCount).map(firstTitle).filter(Boolean);
+    const all = await linksOf([...seeds, ...controls]);
+    const controlKeys = new Set(controls.map(answerKey));
+    const links = new Map([...all].filter(([title]) => !controlKeys.has(answerKey(title))));
+    const common = new Set([...all].filter(([title]) => controlKeys.has(answerKey(title))).flatMap(([, list]) => list));
+    const used = usedAnswers(index);
+    const seedKeys = new Set([...seeds, ...links.keys()].map(answerKey));
+    const from = new Map<string, Set<string>>();
+    for (const [seed, list] of links) {
+      for (const title of new Set(list)) {
+        if (isGenericTitle(title) || common.has(title) || used.has(answerKey(title)) || seedKeys.has(answerKey(title))) continue;
+        if (!from.has(title)) from.set(title, new Set());
+        from.get(title)!.add(seed);
+      }
+    }
+    // ほとんどのシードからリンクされる記事（日本・英語など）は、ジャンルの答えではなく一般的な記事とみなして外す
+    const generic = links.size >= 4 ? Math.max(3, Math.ceil(links.size * 0.75)) : Infinity;
+    const rows = shuffle([...from]).filter(([, s]) => s.size < generic).sort((a, b) => b[1].size - a[1].size).slice(0, n);
+    console.log(`シード ${links.size}件: ${[...links.keys()].join('、')}`);
+    for (const [title, s] of rows) console.log(`${title}\t${s.size}\t${[...s].join('、')}`);
+    console.log(`\nリンク先 ${from.size}件から${rows.length}件を表示（2列目はリンク元のシード数。既出・年号・一覧・シード自身・一般的な記事・対照${all.size - links.size}件にもある記事を除外）`);
     return;
   }
 
@@ -121,27 +167,28 @@ async function main(args: string[]): Promise<void> {
     const t = readJson<Thresholds | null>(calibrationFile, null);
     if (!t) throw new Error('先に calibrate を実行してください');
     const candidates = readJson<Candidate[]>(file, []);
-    const used = new Set<string>();
-    for (const e of index) for (const a of [e.answer, ...e.aliases]) used.add(answerKey(a));
-    // 作問済み・出題済みの答え: outputs/ と作業フォルダー（runs/、Git対象外）のCSV
-    for (const csv of [...csvFiles('outputs'), ...csvFiles(path.join(dataDir, 'runs')), ...excludes]) for (const q of readQuestions(csv)) for (const a of [q.answer, ...q.aliases]) used.add(answerKey(a));
+    const used = usedAnswers(index, excludes);
     // 既出などで除外が決まっている候補は問い合わせない
     const local = localReasons(candidates, used, genreMap);
     const found = await lookupAnswers(candidates.filter((_, i) => !local[i].length));
     let j = 0;
     const wiki = candidates.map((_, i) => local[i].length ? null : found[j++]);
     const checked = checkCandidates(candidates, wiki, used, t, genreMap, level);
-    const picked = n ? selectDiverse(checked, Number(n)) : checked.filter(c => c.status === 'ok');
+    const picked = n ? selectDiverse(checked, Number(n), level) : checked.filter(c => c.status === 'ok');
     const out = file.replace(/\.json$/i, '') + '.checked.json';
     writeJson(out, { checked, picked });
+    const clueNames = { deeper: '前フリを深く', easier: '前フリを易しく' } as const;
     for (const c of checked) {
       const mark = picked.includes(c) ? '採用' : c.status === 'ok' ? '予備' : '除外';
       // リダイレクトで別の記事（例: ポスト・イット→付箋）に解決したときは、閲覧数が答えを表さないことがあるので記事名を出す
       const article = c.wikiArticle && answerKey(c.wikiArticle) !== answerKey(c.answer) ? `（記事: ${c.wikiArticle}）` : '';
       const rank = c.percentile == null ? '-' : `${c.percentile}%`;
-      console.log(`[${mark}] ${c.answer}${article}\t${c.major}／${c.minor}\t${c.type}\t${c.level ? levelNames[c.level] : '-'}\tジャンル内${rank}\t月${c.monthlyViews == null ? '-' : Math.round(c.monthlyViews)}${c.reasons.length ? '\t' + c.reasons.join('／') : ''}`);
+      const clue = c.status === 'ok' && c.clue ? `\t【${clueNames[c.clue]}】` : '';
+      console.log(`[${mark}] ${c.answer}${article}\t${c.major}／${c.minor}\t${c.type}\tジャンル内${rank}\t月${c.monthlyViews == null ? '-' : Math.round(c.monthlyViews)}${clue}${c.reasons.length ? '\t' + c.reasons.join('／') : ''}`);
     }
+    const bins = [0, 1, 2, 3].map(b => picked.filter(p => p.percentile != null && Math.min(3, Math.floor(p.percentile / 25)) === b).length);
     console.log(`\n候補 ${checked.length}件／採用可能 ${checked.filter(c => c.status === 'ok').length}件／選定 ${picked.length}件${n && picked.length < Number(n) ? `（${n}件に足りません。候補を追加してください）` : ''}　結果: ${out}`);
+    if (n && level) console.log(`選定のジャンル内順位: 0〜25% ${bins[0]}件・25〜50% ${bins[1]}件・50〜75% ${bins[2]}件・75〜100% ${bins[3]}件／前フリで調整 ${picked.filter(p => p.clue).length}件（上限 ${Math.floor(Number(n) / 2)}件）`);
     return;
   }
 
@@ -161,7 +208,7 @@ ${a.text}
     return;
   }
 
-  throw new Error('コマンドは index / calibrate / genres / examples / check / facts のどれかです');
+  throw new Error('コマンドは index / calibrate / genres / examples / expand / check / facts のどれかです');
 }
 
 main(process.argv.slice(2))

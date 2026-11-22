@@ -44,15 +44,37 @@ describe('答え候補の選定', () => {
     expect(percentileOf(2000, '科学', thresholds)).toBeNull();
   });
 
-  it('既出・候補内の重複・一覧にないジャンル・数字・記事なし・難易度違いを除外する', () => {
+  // 科学の分布: 0, 100, …, 3900（40件）。600 は下から15%、9000 は100%
+  const sampled: Thresholds = { ...thresholds, samples: { 科学: Array.from({ length: 40 }, (_, i) => i * 100) } };
+
+  it('既出・候補内の重複・一覧にないジャンル・数字・記事なし・極端な閲覧数を除外する', () => {
     const c = (answer: string, extra: Partial<Candidate> = {}): Candidate => ({ answer, major: '科学', minor: '物理学', ...extra });
     const checked = checkCandidates(
       [c('既出語'), c('新語'), c('しんご', { aliases: ['新語'] }), c('語', { minor: '文学' }), c('1868'), c('無記事'), c('曖昧'), c('有名語')],
       [wiki(600), wiki(600), wiki(600), wiki(600), wiki(600), wiki(null, null), wiki(null, 'X', true), wiki(9000)],
-      new Set(['既出語']), thresholds, genres, 'standard',
+      new Set(['既出語']), sampled, genres, 'standard',
     );
     expect(checked.map(x => x.status)).toEqual(['rejected', 'ok', 'rejected', 'rejected', 'rejected', 'rejected', 'rejected', 'rejected']);
-    expect(checked[7].reasons[0]).toContain('易しめ');
+    expect(checked[7].reasons[0]).toContain('有名すぎる');
+  });
+
+  it('abc程度は5〜95%を採用し、25〜75%を外れた答えには前フリの調整を付ける', () => {
+    const one = (views: number, level: 'easy' | 'standard' | 'hard') => checkCandidates([{ answer: 'x', major: '科学', minor: '物理学' }], [wiki(views)], new Set(), sampled, genres, level)[0];
+    expect([one(300, 'standard').clue, one(2000, 'standard').clue, one(3500, 'standard').clue]).toEqual(['easier', null, 'deeper']);
+    expect(one(100, 'standard').status).toBe('rejected'); // 3%
+    expect(one(9000, 'easy').status).toBe('ok'); // 易しめには上限がない
+    expect(one(2000, 'easy').clue).toBe('easier');
+    expect(one(3500, 'hard').status).toBe('rejected');
+  });
+
+  it('難易度の指定があると、順位の区間をabcの分布に合わせ、前フリの調整は半分までにする', () => {
+    const pool = checkCandidates(
+      [300, 3500, 3600, 3700, 1200, 2200, 2800, 1500].map((v, i): Candidate => ({ answer: `a${i}`, major: '科学', minor: '物理学' })),
+      [300, 3500, 3600, 3700, 1200, 2200, 2800, 1500].map(v => wiki(v)), new Set(), sampled, genres, 'standard',
+    );
+    const picked = selectDiverse(pool, 4, 'standard');
+    expect(picked.filter(p => p.clue).length).toBeLessThanOrEqual(2);
+    expect(picked.map(p => Math.floor(p.percentile! / 25)).sort()).toEqual([0, 1, 2, 3]);
   });
 
   it('小ジャンルと答えの種類が偏らないように選ぶ', () => {

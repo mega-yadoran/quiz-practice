@@ -19,6 +19,8 @@ export interface Checked extends Candidate {
   type: AnswerType; wikiArticle: string | null; monthlyViews: number | null; level: Level | null;
   /** abcの同じ大ジャンル（30件未満なら全体）の中で、閲覧数が下から何%の位置か */
   percentile: number | null;
+  /** 指定の難易度に合わせるための前フリの調整（deeper: 深い手がかりから問う／easier: 易しい手がかりで問う／null: 調整不要） */
+  clue: 'deeper' | 'easier' | null;
   status: 'ok' | 'rejected'; reasons: string[];
 }
 
@@ -87,6 +89,27 @@ export function localReasons(candidates: Candidate[], used: Set<string>, genres:
   });
 }
 
+/**
+ * 難易度ごとの答えの選び方（ジャンル内順位＝abcの同じ大ジャンルの答えの中で閲覧数が下から何%か）。
+ * - range: 採用する範囲。閲覧数は「調べられた回数」で早押しでの答えやすさとはずれるため、極端な両端だけを外す。
+ * - natural: 前フリを調整せずに書ける範囲。range 内でもここを外れた答えは、前フリの深さで難易度を合わせる
+ *   （有名な答えは深い手がかりから、無名な答えは易しい手がかりから）。この調整は問題数の半分までにする。
+ * - bins: 順位0〜25・25〜50・50〜75・75〜100%から選ぶ割合。abc程度はabcの分布そのもの（各25%）に合わせる。
+ */
+export const levelPolicy: Record<Level, { range: [number, number]; natural: [number, number]; bins: [number, number, number, number] }> = {
+  easy: { range: [25, 100], natural: [75, 100], bins: [0, 0.2, 0.3, 0.5] },
+  standard: { range: [5, 95], natural: [25, 75], bins: [0.25, 0.25, 0.25, 0.25] },
+  hard: { range: [0, 75], natural: [0, 25], bins: [0.5, 0.3, 0.2, 0] },
+};
+const binOf = (percentile: number) => Math.min(3, Math.floor(percentile / 25));
+
+/** その難易度で前フリの調整が要るか（deeper: 有名なので深い手がかりから問う／easier: 無名なので易しい手がかりで問う） */
+export function clueAdjustment(percentile: number | null, target: Level): Checked['clue'] {
+  if (percentile == null) return null;
+  const [lo, hi] = levelPolicy[target].natural;
+  return percentile > hi ? 'deeper' : percentile < lo ? 'easier' : null;
+}
+
 /** wiki が null の候補（手元の理由で除外済みのため問い合わせを省いたもの）は、記事・難易度の判定をしない */
 export function checkCandidates(
   candidates: Candidate[],
@@ -102,28 +125,52 @@ export function checkCandidates(
     const w = wiki[i] ?? { title: null, disambiguation: false, monthlyViews: null };
     if (wiki[i] && !w.title) reasons.push('Wikipediaに記事がない（知名度を測れない）');
     else if (w.disambiguation) reasons.push('曖昧さ回避ページ（wikiTitleで記事名を指定）');
-    const level = levelOf(w.monthlyViews, c.major, thresholds);
-    if (target && level && level !== target) reasons.push(`難易度が${levelNames[level]}（指定は${levelNames[target]}）`);
+    const percentile = percentileOf(w.monthlyViews, c.major, thresholds);
+    if (target && percentile != null) {
+      const [lo, hi] = levelPolicy[target].range;
+      if (percentile > hi) reasons.push(`ジャンル内${percentile}%で、${levelNames[target]}には有名すぎる（採用は${lo}〜${hi}%）`);
+      else if (percentile < lo) reasons.push(`ジャンル内${percentile}%で、${levelNames[target]}には無名すぎる（採用は${lo}〜${hi}%）`);
+    }
     return {
-      ...c, type: c.type ?? 'その他', wikiArticle: w.title, monthlyViews: w.monthlyViews, level,
-      percentile: percentileOf(w.monthlyViews, c.major, thresholds),
+      ...c, type: c.type ?? 'その他', wikiArticle: w.title, monthlyViews: w.monthlyViews,
+      level: levelOf(w.monthlyViews, c.major, thresholds), percentile,
+      clue: target ? clueAdjustment(percentile, target) : null,
       status: reasons.length ? 'rejected' : 'ok', reasons,
     };
   });
 }
 
-/** 小ジャンルと答えの種類が偏らないように、採用可能な候補からn件を選ぶ（入力順を優先度とみなす） */
-export function selectDiverse(checked: Checked[], n: number): Checked[] {
+/**
+ * 採用可能な候補からn件を選ぶ（入力順を優先度とみなす）。
+ * 難易度の指定があれば、ジャンル内順位の区間ごとの割合（levelPolicy.bins）に近づけ、前フリの調整が要る答えは半分までにする。
+ * そのうえで小ジャンルと答えの種類が偏らないようにする。
+ */
+export function selectDiverse(checked: Checked[], n: number, target?: Level): Checked[] {
   const pool = checked.filter(c => c.status === 'ok');
   const picked: Checked[] = [];
   const count = (key: (c: Checked) => string, value: string) => picked.filter(p => key(p) === value).length;
-  while (picked.length < n && picked.length < pool.length) {
-    const rest = pool.filter(c => !picked.includes(c));
-    // 選択済みの数が少ない小ジャンル → 少ない答えの種類 → 入力順
-    rest.sort((a, b) => count(c => c.minor, a.minor) - count(c => c.minor, b.minor)
+  const maxAdjusted = Math.floor(n / 2);
+  // 区間の不足数（目標数 − 選んだ数）。大きいほど優先する
+  const deficit = (c: Checked) => target && c.percentile != null
+    ? levelPolicy[target].bins[binOf(c.percentile)] * n - picked.filter(p => p.percentile != null && binOf(p.percentile) === binOf(c.percentile!)).length
+    : 0;
+  while (picked.length < n) {
+    const adjusted = picked.filter(p => p.clue).length;
+    const rest = pool.filter(c => !picked.includes(c) && (!c.clue || adjusted < maxAdjusted));
+    if (!rest.length) break;
+    // 不足している区間 → 選択済みの数が少ない小ジャンル → 少ない答えの種類 → 入力順
+    rest.sort((a, b) => deficit(b) - deficit(a)
+      || count(c => c.minor, a.minor) - count(c => c.minor, b.minor)
       || count(c => c.type, a.type) - count(c => c.type, b.type)
       || pool.indexOf(a) - pool.indexOf(b));
     picked.push(rest[0]);
   }
   return picked;
+}
+
+/** 範囲内の順位か（examples --level で、その難易度で使う答えの見本を選ぶ） */
+export function inLevelRange(percentile: number | null, target: Level): boolean {
+  if (percentile == null) return false;
+  const [lo, hi] = levelPolicy[target].range;
+  return percentile >= lo && percentile <= hi;
 }
