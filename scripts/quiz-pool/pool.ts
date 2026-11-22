@@ -13,7 +13,7 @@ export interface Thresholds {
   /** 大ジャンルごとの閲覧数（昇順）。ジャンル内順位の計算に使う */
   samples?: Record<string, number[]>;
 }
-/** abcの答えの月間閲覧数の25%点と75%点 */
+/** abcの答えの月間相当の閲覧数（直近60日の日別中央値×30）の25%点と75%点 */
 export interface Band { p25: number; p75: number; n: number }
 export interface Checked extends Candidate {
   type: AnswerType; wikiArticle: string | null; monthlyViews: number | null; level: Level | null;
@@ -70,16 +70,10 @@ export function percentileOf(views: number | null, major: string, t: Thresholds)
   return Math.round(100 * v.filter(x => x < views).length / v.length);
 }
 
-export function checkCandidates(
-  candidates: Candidate[],
-  wiki: { title: string | null; disambiguation: boolean; monthlyViews: number | null }[],
-  used: Set<string>,
-  thresholds: Thresholds,
-  genres: Record<string, string[]>,
-  target?: Level,
-): Checked[] {
+/** Wikipediaに問い合わせなくても分かる除外理由（既出・候補内の重複・一覧にないジャンル・数字だけ）。候補ごとに返す */
+export function localReasons(candidates: Candidate[], used: Set<string>, genres: Record<string, string[]>): string[][] {
   const seen = new Set<string>();
-  return candidates.map((c, i) => {
+  return candidates.map(c => {
     const reasons: string[] = [];
     const keys = [c.answer, ...(c.aliases ?? [])].map(answerKey).filter(Boolean);
     if (keys.some(k => used.has(k))) reasons.push('既存の問題・問題集に同じ答えがある');
@@ -89,8 +83,24 @@ export function checkCandidates(
       reasons.push(`ジャンル「${c.major}／${c.minor}」が一覧にない（${genres[c.major] ? `${c.major}の小ジャンル: ${genres[c.major].join('、')}` : `大ジャンル: ${Object.keys(genres).join('、')}`}）`);
     }
     if (/^[\d０-９,，.．年月日万億兆%％]+$/.test(c.answer.trim())) reasons.push('数字だけの答え');
-    const w = wiki[i];
-    if (!w.title) reasons.push('Wikipediaに記事がない（知名度を測れない）');
+    return reasons;
+  });
+}
+
+/** wiki が null の候補（手元の理由で除外済みのため問い合わせを省いたもの）は、記事・難易度の判定をしない */
+export function checkCandidates(
+  candidates: Candidate[],
+  wiki: ({ title: string | null; disambiguation: boolean; monthlyViews: number | null } | null)[],
+  used: Set<string>,
+  thresholds: Thresholds,
+  genres: Record<string, string[]>,
+  target?: Level,
+): Checked[] {
+  const local = localReasons(candidates, used, genres);
+  return candidates.map((c, i) => {
+    const reasons = [...local[i]];
+    const w = wiki[i] ?? { title: null, disambiguation: false, monthlyViews: null };
+    if (wiki[i] && !w.title) reasons.push('Wikipediaに記事がない（知名度を測れない）');
     else if (w.disambiguation) reasons.push('曖昧さ回避ページ（wikiTitleで記事名を指定）');
     const level = levelOf(w.monthlyViews, c.major, thresholds);
     if (target && level && level !== target) reasons.push(`難易度が${levelNames[level]}（指定は${levelNames[target]}）`);

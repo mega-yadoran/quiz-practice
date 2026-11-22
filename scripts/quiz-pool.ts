@@ -5,13 +5,13 @@
 //   npm run quiz:pool -- genres [語]                       ジャンル一覧（語を含むものだけ）
 //   npm run quiz:pool -- examples <大ジャンル> [小ジャンル] [--n 20] [--level standard]   粒度の見本（答えだけ）
 //   npm run quiz:pool -- check <候補.json> [--level standard] [--n 10] [--exclude <CSV>...]  候補の除外・難易度判定・選定
-//   npm run quiz:pool -- facts <記事名> [--chars 6000]     作問・事実確認用にWikipediaの本文を表示
+//   npm run quiz:pool -- facts <記事名>... [--chars 6000] [--grep 語,語]   作問・事実確認用にWikipediaの本文を表示（--grep で要約と該当段落だけ）
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseQuestionsCsv } from '../shared/csv';
 import genres from './quiz-pool/genres.json';
-import { answerKey, bandOf, buildIndex, checkCandidates, levelNames, levelOf, mergeIndex, selectDiverse, type Candidate, type IndexEntry, type Level, type Thresholds } from './quiz-pool/pool';
-import { articleText, dataDir, lastTwelveMonths, lookupAnswers } from './quiz-pool/wiki';
+import { answerKey, bandOf, buildIndex, checkCandidates, levelNames, levelOf, localReasons, mergeIndex, selectDiverse, type Candidate, type IndexEntry, type Level, type Thresholds } from './quiz-pool/pool';
+import { articleTexts, dataDir, lookupAnswers, viewsPeriod, wikiStats } from './quiz-pool/wiki';
 
 const indexFile = path.join(dataDir, 'answer-index.json');
 const calibrationFile = path.join(dataDir, 'calibration.json');
@@ -74,15 +74,14 @@ async function main(args: string[]): Promise<void> {
       (byMajor[e.major] ??= []).push(v);
     });
     const all = Object.values(byMajor).flat();
-    const { start, end } = lastTwelveMonths();
     const t: Thresholds & { views: Record<string, number> } = {
       overall: bandOf(all), byMajor: Object.fromEntries(Object.entries(byMajor).map(([k, v]) => [k, bandOf(v)])),
-      sampleSize: all.length, period: `${start}-${end}`, views,
+      sampleSize: all.length, period: viewsPeriod(), views,
       samples: Object.fromEntries(Object.entries(byMajor).map(([k, v]) => [k, [...v].sort((a, b) => a - b)])),
     };
     writeJson(calibrationFile, t);
     console.log(`閲覧数を測れた答え ${all.length}/${entries.length}件（記事なし ${wiki.filter(w => !w.title).length}件、曖昧さ回避 ${wiki.filter(w => w.disambiguation).length}件）`);
-    console.log('大ジャンル\t件数\t25%点\t75%点（月間閲覧数の中央値）');
+    console.log('大ジャンル\t件数\t25%点\t75%点（月間相当の閲覧数＝直近60日の日別中央値×30）');
     for (const [k, b] of [['全体', t.overall] as const, ...Object.entries(t.byMajor)]) console.log(`${k}\t${b.n}\t${Math.round(b.p25)}\t${Math.round(b.p75)}`);
     return;
   }
@@ -126,7 +125,11 @@ async function main(args: string[]): Promise<void> {
     for (const e of index) for (const a of [e.answer, ...e.aliases]) used.add(answerKey(a));
     // 作問済み・出題済みの答え: outputs/ と作業フォルダー（runs/、Git対象外）のCSV
     for (const csv of [...csvFiles('outputs'), ...csvFiles(path.join(dataDir, 'runs')), ...excludes]) for (const q of readQuestions(csv)) for (const a of [q.answer, ...q.aliases]) used.add(answerKey(a));
-    const wiki = await lookupAnswers(candidates);
+    // 既出などで除外が決まっている候補は問い合わせない
+    const local = localReasons(candidates, used, genreMap);
+    const found = await lookupAnswers(candidates.filter((_, i) => !local[i].length));
+    let j = 0;
+    const wiki = candidates.map((_, i) => local[i].length ? null : found[j++]);
     const checked = checkCandidates(candidates, wiki, used, t, genreMap, level);
     const picked = n ? selectDiverse(checked, Number(n)) : checked.filter(c => c.status === 'ok');
     const out = file.replace(/\.json$/i, '') + '.checked.json';
@@ -144,9 +147,11 @@ async function main(args: string[]): Promise<void> {
 
   if (command === 'facts') {
     const chars = Number(option(args, '--chars') ?? 6000);
+    const keywords = (option(args, '--grep') ?? '').split(/[,、]/).filter(Boolean);
     if (!args.length) throw new Error('facts <記事名> の形で指定してください');
-    for (const title of args) {
-      const a = await articleText(title, chars);
+    const texts = await articleTexts(args, chars, keywords);
+    for (const [i, title] of args.entries()) {
+      const a = texts[i];
       console.log(a ? `=== ${a.title}
 ${a.url}
 ${a.text}
@@ -159,4 +164,8 @@ ${a.text}
   throw new Error('コマンドは index / calibrate / genres / examples / check / facts のどれかです');
 }
 
-main(process.argv.slice(2)).catch(err => { console.error(err instanceof Error ? err.message : err); process.exitCode = 1; });
+main(process.argv.slice(2))
+  .catch(err => { console.error(err instanceof Error ? err.message : err); process.exitCode = 1; })
+  .finally(() => {
+    if (wikiStats.requests) console.error(`Wikipedia問い合わせ ${wikiStats.requests}回（制限などによる再試行 ${wikiStats.retries}回、待機 ${Math.round(wikiStats.waitedMs / 1000)}秒）`);
+  });

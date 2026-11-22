@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { answerKey, bandOf, buildIndex, checkCandidates, inferType, levelOf, mergeIndex, percentileOf, selectDiverse, type Candidate, type Thresholds } from '../scripts/quiz-pool/pool';
-import { lastTwelveMonths, titleCandidates } from '../scripts/quiz-pool/wiki';
+import { answerKey, bandOf, buildIndex, checkCandidates, inferType, levelOf, localReasons, mergeIndex, percentileOf, selectDiverse, type Candidate, type Thresholds } from '../scripts/quiz-pool/pool';
+import { monthlyFromDaily, pickText, titleCandidates, viewsPeriod } from '../scripts/quiz-pool/wiki';
 
 const genres = { 科学: ['物理学', '化学', '生物学'], 日本史: ['江戸時代'] };
 const thresholds: Thresholds = { overall: { p25: 1000, p75: 10000, n: 800 }, byMajor: { 科学: { p25: 500, p75: 5000, n: 100 }, 日本史: { p25: 0, p75: 1, n: 3 } }, sampleSize: 800, period: 'x' };
@@ -63,6 +63,26 @@ describe('答え候補の選定', () => {
 
   it('記事名の候補から『』と読みを外し、ひらがなだけの別解は使わない', () => {
     expect(titleCandidates('『サーカス』', ['さーかす', 'Circus'])).toEqual(['サーカス', 'Circus']);
-    expect(lastTwelveMonths(new Date(Date.UTC(2026, 10, 22)))).toEqual({ start: '20251101', end: '20261031' });
+    expect(viewsPeriod(new Date(Date.UTC(2026, 10, 22)))).toBe('daily60-202611');
+  });
+
+  it('閲覧数は日別の中央値×30で、閲覧のない日（null）は0として数える', () => {
+    expect(monthlyFromDaily({ a: 10, b: 30, c: null })).toBe(300);
+    expect(monthlyFromDaily({ a: 10, b: 20, c: 40, d: 100 })).toBe(900);
+    expect(monthlyFromDaily({})).toBeNull();
+  });
+
+  it('既出などの手元で分かる理由がある候補は、問い合わせを省いても記事なし扱いにしない', () => {
+    const cands: Candidate[] = [{ answer: '既出語', major: '科学', minor: '物理学' }, { answer: '新語', major: '科学', minor: '物理学' }];
+    expect(localReasons(cands, new Set(['既出語']), genres).map(r => r.length)).toEqual([1, 0]);
+    const checked = checkCandidates(cands, [null, wiki(600)], new Set(['既出語']), thresholds, genres);
+    expect(checked[0].reasons).toEqual(['既存の問題・問題集に同じ答えがある']);
+    expect(checked[1].status).toBe('ok');
+  });
+
+  it('--grep では冒頭の要約と語を含む段落だけを並べる', () => {
+    const text = '要約の段落。\n== 歴史 ==\n関係ない段落。\n平松庚三が語った段落。\n== 脚注 ==';
+    expect(pickText(text, 1000, ['平松'])).toBe('要約の段落。\n…\n平松庚三が語った段落。');
+    expect(pickText(text, 5)).toBe('要約の段落');
   });
 });
