@@ -18,6 +18,8 @@
 | `tests/core.test.ts` | 判定・CSV・認証の単体テスト |
 | `scripts/integration.mjs` | 専用ポート・独立したローカルD1を使う統合テスト |
 | `scripts/quiz-lint.ts`, `scripts/quiz-lint/` | 作問リンタ（`npm run lint:questions`）。開発用で、Workerには含めない |
+| `scripts/quiz-pool.ts`, `scripts/quiz-pool/` | 答え候補の選定（`npm run quiz:pool`）。Wikipediaの閲覧数で難易度を見積もる。開発用で、Workerには含めない。手元のデータは `.wrangler/quiz-data/` |
+| `.claude/skills/quiz/` | 作問スキル `/quiz`（答えの選定からCSVまで） |
 | `scripts/check-production.mjs` | 未認証の画面・API・静的ファイルがAccessへ誘導されるか確認 |
 | `deploy/` | 初期設定時に使ったAccessアプリ・メール認証の定義。通常のデプロイで自動適用はされない |
 

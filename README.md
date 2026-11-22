@@ -212,7 +212,7 @@ worker/            HonoのAPI、Accessの認証、D1操作
 shared/            問題の型・検証・CSV・判定ロジック
 migrations/        D1のスキーマ
 tests/             単体テスト
-scripts/           統合テスト、作問リンタ
+scripts/           統合テスト、作問リンタ、答え候補の選定
 wrangler.jsonc     本番設定
 wrangler.local.jsonc ローカル設定
 ```

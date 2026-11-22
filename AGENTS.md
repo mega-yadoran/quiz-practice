@@ -12,7 +12,7 @@
 4. [docs/CI-CD.md](docs/CI-CD.md): 自動テスト・マイグレーション・デプロイ・障害時の扱い。
 5. [docs/VERIFICATION.md](docs/VERIFICATION.md): 確認済みの範囲と残る実機確認。
 
-問題の収集・作問・添削を依頼された場合は、作業前に [docs/QUESTION_AUTHORING.md](docs/QUESTION_AUTHORING.md) と [docs/QUESTION_GENERATION_PROMPT.md](docs/QUESTION_GENERATION_PROMPT.md)（問題文生成の指示書）を必ず読む。ユーザーが指定した問い方・手がかりの順序・正解と別解の基準を適用し、新しい作問上の指摘は同資料へ反映する。
+問題の収集・作問・添削を依頼された場合は、作業前に [docs/QUESTION_AUTHORING.md](docs/QUESTION_AUTHORING.md) と [docs/QUESTION_GENERATION_PROMPT.md](docs/QUESTION_GENERATION_PROMPT.md)（問題文生成の指示書）を必ず読む。ユーザーが指定した問い方・手がかりの順序・正解と別解の基準を適用し、新しい作問上の指摘は同資料へ反映する。「〇〇から何問」のように答えの選定から頼まれた場合は `/quiz` スキル（[.claude/skills/quiz/SKILL.md](.claude/skills/quiz/SKILL.md)）の手順で進める。
 
 公開先: https://q-practice.yado-quiz.workers.dev
 

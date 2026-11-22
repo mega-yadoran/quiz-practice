@@ -15,7 +15,8 @@
     "deploy": "npm run build && wrangler deploy",
     "check:deploy": "npm run build && wrangler deploy --dry-run",
     "check:production": "node scripts/check-production.mjs",
-    "lint:questions": "tsx scripts/quiz-lint.ts"
+    "lint:questions": "tsx scripts/quiz-lint.ts",
+    "quiz:pool": "tsx scripts/quiz-pool.ts"
   },
   "engines": {
     "node": ">=22.12"
