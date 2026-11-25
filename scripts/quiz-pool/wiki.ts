@@ -186,27 +186,191 @@ export function pickText(text: string, maxChars: number, keywords: string[] = []
   return picked.join('\n…\n').slice(0, maxChars);
 }
 
-/** 作問の事実確認用に、記事本文（プレーンテキスト）を取得する。 */
-export async function articleText(title: string, maxChars = 6000, keywords: string[] = []): Promise<{ title: string; url: string; text: string } | null> {
-  const url = 'https://ja.wikipedia.org/w/api.php?' + new URLSearchParams({
-    action: 'query', format: 'json', formatversion: '2', redirects: '1', prop: 'extracts', explaintext: '1', titles: title,
-  });
-  const data = await getJson(url) as { query?: { pages?: { title: string; missing?: boolean; extract?: string }[] } } | null;
-  const page = data?.query?.pages?.[0];
-  if (!page || page.missing || !page.extract) return null;
-  return { title: page.title, url: `https://ja.wikipedia.org/wiki/${encodeURIComponent(page.title.replace(/ /g, '_'))}`, text: pickText(page.extract, maxChars, keywords) };
+// ウィキ記法の {{…}} [[…]] {|…|} は入れ子になるので、対応する閉じ括弧まで読み進めて置き換える
+function replaceNested(text: string, open: string, close: string, replace: (inner: string) => string): string {
+  let out = '';
+  for (let i = 0; i < text.length;) {
+    if (!text.startsWith(open, i)) { out += text[i++]; continue; }
+    let depth = 0;
+    let j = i;
+    for (; j < text.length; j++) {
+      if (text.startsWith(open, j)) { depth++; j += open.length - 1; }
+      else if (text.startsWith(close, j)) { depth--; j += close.length - 1; if (!depth) break; }
+    }
+    if (depth) { out += text.slice(i); break; } // 閉じていない括弧はそのまま残す
+    out += replace(text.slice(i + open.length, j + 1 - close.length));
+    i = j + 1;
+  }
+  return out;
 }
 
-/** 複数の記事を並行して取得する（全文の取得は1回1記事に限られるため）。結果は入力の順に返す。 */
-export async function articleTexts(titles: string[], maxChars = 6000, keywords: string[] = [], concurrency = 4) {
-  const out: Awaited<ReturnType<typeof articleText>>[] = new Array(titles.length).fill(null);
-  let next = 0;
-  const worker = async () => {
-    while (next < titles.length) {
-      const i = next++;
-      out[i] = await articleText(titles[i], maxChars, keywords);
+// 本文の語を引数に持つテンプレート（{{lang|en|Text}}、{{仮リンク|…}} など）はその語を残し、ほか（情報欄・注記など）は消す
+// 引数は一番外側の | だけで区切る（[[a|b]] や入れ子の {{…}} の中の | では区切らない）
+function splitTop(inner: string): string[] {
+  const out = [''];
+  let depth = 0;
+  for (let i = 0; i < inner.length; i++) {
+    const two = inner.slice(i, i + 2);
+    if (two === '{{' || two === '[[') { depth++; out[out.length - 1] += two; i++; continue; }
+    if ((two === '}}' || two === ']]') && depth > 0) { depth--; out[out.length - 1] += two; i++; continue; }
+    if (inner[i] === '|' && !depth) out.push(''); else out[out.length - 1] += inner[i];
+  }
+  return out.map(a => a.trim());
+}
+// {{la|sal ammoniacum}} のように言語コードを名前にするテンプレート。sfn・efn などは言語名にならないので除かれる
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' });
+function isLanguageCode(name: string): boolean {
+  if (!/^[a-z]{2,3}(-[a-z]{2,8})?$/.test(name)) return false;
+  try { return languageNames.of(name) !== undefined; } catch { return false; }
+}
+function templateText(inner: string): string {
+  const kept = templateArg(inner);
+  return kept.includes('{{') ? replaceNested(kept, '{{', '}}', templateText) : kept;
+}
+function templateArg(inner: string): string {
+  const [rawName, ...args] = splitTop(inner);
+  const name = rawName.toLowerCase().replace(/_/g, ' ');
+  const positional = args.filter(a => !/^[^=]+=/.test(a));
+  if (name === 'ruby') return positional[0] ?? '';
+  if (/^(lang|llang|lang-[a-z-]+|small|smaller|larger|nowrap|nobr|resize|font|color|transl)$/.test(name) || isLanguageCode(name)) return positional.at(-1) ?? '';
+  if (/^(仮リンク|illm|ill2|interlanguage link)$/.test(name)) return positional[0] ?? '';
+  if (/範囲$/.test(name)) return (args.find(a => a.startsWith('1=')) ?? positional.at(-1) ?? '').replace(/^1=/, '');
+  return '';
+}
+
+// 記事本文によく出る文字参照（&alpha; &minus; など）。数値参照（&#8722;）は別に戻す
+const greek = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigmaf sigma tau upsilon phi chi psi omega'.split(' ');
+const entities: Record<string, string> = {
+  nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'",
+  minus: '−', ndash: '–', mdash: '—', hellip: '…', middot: '·', sdot: '⋅', bull: '•', times: '×', divide: '÷', plusmn: '±',
+  deg: '°', prime: '′', Prime: '″', permil: '‰', micro: 'µ', sup2: '²', sup3: '³', frac12: '½', frac14: '¼', frac34: '¾',
+  le: '≤', ge: '≥', ne: '≠', equiv: '≡', asymp: '≈', prop: '∝', infin: '∞', sum: '∑', prod: '∏', radic: '√', int: '∫', part: '∂', nabla: '∇',
+  and: '∧', or: '∨', not: '¬', isin: '∈', notin: '∉', sub: '⊂', sup: '⊃', sube: '⊆', supe: '⊇', cap: '∩', cup: '∪', empty: '∅', forall: '∀', exist: '∃',
+  lang: '⟨', rang: '⟩', larr: '←', rarr: '→', uarr: '↑', darr: '↓', harr: '↔', lArr: '⇐', rArr: '⇒', hArr: '⇔',
+  laquo: '«', raquo: '»', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', copy: '©', reg: '®', trade: '™', sect: '§', para: '¶', dagger: '†', Dagger: '‡',
+  ...Object.fromEntries(greek.flatMap((g, i) => {
+    const lower = String.fromCodePoint(0x3b1 + i);
+    return g === 'sigmaf' ? [[g, 'ς']] : [[g, lower], [g[0].toUpperCase() + g.slice(1), lower.toUpperCase()]];
+  })),
+};
+
+const tailSections =/^(脚注|注釈|出典|参考文献|関連項目|外部リンク|関連文献|参考資料|脚注・出典|注釈・出典)$/;
+const isHeading = (line: string) => /^=+ .* =+$/.test(line);
+const headingLevel = (line: string) => line.indexOf(' ');
+
+/** ウィキ記法の本文を、TextExtracts の explaintext に近いプレーンテキストにする（見出しは「== 見出し ==」、段落は改行区切り）。 */
+export function wikitextToPlain(source: string): string {
+  let t = source
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<ref[^>]*\/>/gi, '')
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, '')
+    .replace(/<(gallery|references|math|syntaxhighlight|source|score|timeline|imagemap|mapframe)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<references[^>]*\/>/gi, '');
+  t = replaceNested(t, '{|', '|}', () => '');
+  t = replaceNested(t, '{{', '}}', templateText);
+  t = replaceNested(t, '[[', ']]', inner => {
+    if (/^\s*:?\s*(file|image|ファイル|画像|category|カテゴリ|media):/i.test(inner)) return '';
+    const parts = inner.split('|');
+    return parts.length > 1 ? parts.slice(1).join('|') : parts[0].replace(/^:/, '').replace(/#.*$/, '');
+  });
+  t = t
+    .replace(/\[(?:https?:)?\/\/[^\s\]]+\s*([^\]]*)\]/g, '$1')
+    .replace(/'{2,}/g, '')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?[a-z][^>]*>/gi, '')
+    .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+\d*);/gi, (m, name: string) => {
+      if (name[0] === '#') { const code = name[1] === 'x' || name[1] === 'X' ? parseInt(name.slice(2), 16) : Number(name.slice(1)); return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m; }
+      return entities[name] ?? m;
+    })
+    .replace(/__[A-Z]+__/g, '');
+  const lines: string[] = [];
+  for (const raw of t.split('\n')) {
+    const heading = raw.match(/^(=+)\s*(.*?)\s*\1\s*$/);
+    if (heading) {
+      if (heading[1].length <= 2 && tailSections.test(heading[2])) break; // 脚注・出典などより後は本文ではない
+      lines.push(`${heading[1]} ${heading[2]} ${heading[1]}`);
+      continue;
     }
+    // 箇条書きの記号、消したテンプレートの跡の空の括弧、表の残りを除く
+    const line = raw.replace(/^[*#:;]+\s*/, '').replace(/[ \t]+/g, ' ')
+      .replace(/([（(〈])\s*[、，,;；]\s*/g, '$1').replace(/\s*[、，,;；]\s*([）)〉])/g, '$1')
+      .replace(/（\s*）|\(\s*\)|〈\s*〉/g, '').trim();
+    if (line && !line.startsWith('|') && !line.startsWith('!')) lines.push(line);
+  }
+  // 中身のない見出し（表だけの節など）は落とす。後ろから見て、次が同じか上の階層の見出し・末尾なら空
+  const kept: string[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const next = kept[0];
+    if (isHeading(lines[i]) && (next === undefined || isHeading(next) && headingLevel(next) <= headingLevel(lines[i]))) continue;
+    kept.unshift(lines[i]);
+  }
+  return kept.join('\n');
+}
+
+const articleCacheFile = path.join(dataDir, 'article-cache.json');
+const articleCacheDays = 7;
+// 記法のままの本文を保存し、読むたびに変換する（変換を直したときに取り直さなくて済む）
+type ArticleCache = Record<string, { title: string | null; wikitext: string; fetched: string }>;
+function loadArticleCache(): ArticleCache {
+  try { return JSON.parse(fs.readFileSync(articleCacheFile, 'utf8')) as ArticleCache; } catch { return {}; }
+}
+function saveArticleCache(c: ArticleCache, oldest: number) {
+  for (const [k, v] of Object.entries(c)) if (Date.parse(v.fetched) < oldest) delete c[k];
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(articleCacheFile, JSON.stringify(c));
+}
+const articleUrl = (title: string) => `https://ja.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+
+type RevisionsResponse = {
+  continue?: Record<string, string>;
+  query?: {
+    normalized?: { from: string; to: string }[];
+    redirects?: { from: string; to: string }[];
+    pages?: { title: string; missing?: boolean; invalid?: boolean; revisions?: { slots?: { main?: { content?: string } } }[] }[];
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, titles.length) }, worker));
-  return out;
+} | null;
+
+/**
+ * 作問の事実確認用に、記事本文（プレーンテキスト）を入力の順に返す。記事がなければ null。
+ * プレーンテキストの本文（prop=extracts）は1回1記事しか取れず、続けて送ると429で40〜60秒待たされる（100記事で138回・約9分）。
+ * そこでウィキ記法の本文（prop=revisions）を50記事ずつまとめて引き（100記事で2回・約7秒）、手元でプレーンテキストにする。
+ * 取得した本文は .wrangler/quiz-data/article-cache.json に7日間保存し、同じ記事を読み直すときは問い合わせない。
+ */
+export async function articleTexts(titles: string[], maxChars = 6000, keywords: string[] = [], now = new Date()) {
+  const cache = loadArticleCache();
+  const oldest = now.getTime() - articleCacheDays * 86400000;
+  const todo = [...new Set(titles)].filter(t => !(t in cache && Date.parse(cache[t].fetched) >= oldest));
+  for (let i = 0; i < todo.length; i += 50) {
+    const batch = todo.slice(i, i + 50);
+    const contents = new Map<string, string>();
+    const normalized = new Map<string, string>();
+    const redirects = new Map<string, string>();
+    let cont: Record<string, string> | undefined = {};
+    while (cont) {
+      const url = 'https://ja.wikipedia.org/w/api.php?' + new URLSearchParams({
+        action: 'query', format: 'json', formatversion: '2', redirects: '1', prop: 'revisions', rvprop: 'content', rvslots: 'main', titles: batch.join('|'), ...cont,
+      });
+      const data = await getJson(url) as RevisionsResponse;
+      for (const n of data?.query?.normalized ?? []) normalized.set(n.from, n.to);
+      for (const r of data?.query?.redirects ?? []) redirects.set(r.from, r.to);
+      for (const p of data?.query?.pages ?? []) {
+        const content = p.revisions?.[0]?.slots?.main?.content;
+        if (content !== undefined) contents.set(p.title, content);
+      }
+      cont = data?.continue;
+    }
+    const fetched = now.toISOString();
+    for (const name of batch) {
+      const n = normalized.get(name) ?? name;
+      const target = redirects.get(n) ?? n;
+      const content = contents.get(target);
+      cache[name] = content ? { title: target, wikitext: content, fetched } : { title: null, wikitext: '', fetched };
+    }
+  }
+  if (todo.length) saveArticleCache(cache, oldest);
+  return titles.map(t => {
+    const c = cache[t];
+    const text = c?.title && c.wikitext ? wikitextToPlain(c.wikitext) : '';
+    return c?.title && text ? { title: c.title, url: articleUrl(c.title), text: pickText(text, maxChars, keywords) } : null;
+  });
 }
