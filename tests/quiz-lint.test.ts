@@ -1,6 +1,6 @@
 import type { IpadicFeatures, Tokenizer } from 'kuromoji';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { answerLeaks, applyAllowlist, lintQuestion, parseAllowlist, spokenLength, type LintQuestion } from '../scripts/quiz-lint/rules';
+import { answerLeaks, applyAllowlist, readingCandidates, lintQuestion, parseAllowlist, spokenLength, type LintQuestion } from '../scripts/quiz-lint/rules';
 import { loadTokenizer } from '../scripts/quiz-lint/tokenizer';
 
 let tokenizer: Tokenizer<IpadicFeatures>;
@@ -72,5 +72,13 @@ describe('作問リンタ', () => {
     expect(result.unusedAllows).toEqual([{ id: 't2', rule: 'length（該当する問題IDなし）' }]);
     expect(parseAllowlist({ t1: { unknown: 'x', comma: '' } }).errors).toHaveLength(2);
     expect(parseAllowlist([]).errors).toHaveLength(1);
+  });
+});
+
+describe('読みの候補', () => {
+  it('英単語・読みの割れる語を挙げ、読み指定で覆った語と大文字の略語は除く', () => {
+    expect(readingCandidates({ text: '表を作ったBabbageはCPUを使ったでしょう？' }, tokenizer)).toEqual(['Babbage', '表']);
+    expect(readingCandidates({ text: '表を作ったBabbageはCPUを使ったでしょう？', readingHints: '表=ひょう|Babbage=バベッジ' }, tokenizer)).toEqual([]);
+    expect(readingCandidates({ text: 'Babbageの表', reading: 'バベッジのひょう' }, tokenizer)).toEqual([]);
   });
 });

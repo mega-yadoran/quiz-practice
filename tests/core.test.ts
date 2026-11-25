@@ -30,7 +30,7 @@ describe('CSV取り込み', () => {
     const questions = [{ ...sampleQuestions[0], text: '「A,B」と\n"C"の問題', note: '解説\n2行目' }];
     const parsed = parseQuestionsCsv(questionsCsv(questions));
     expect(parsed.errors).toEqual([]);
-    expect(parsed.questions).toEqual(questions);
+    expect(parsed.questions).toEqual(questions.map(q => ({ ...q, readingHints: q.readingHints ?? '' })));
   });
   it('日本語の列名も受け付ける', () => {
     const parsed = parseQuestionsCsv('問題ID,問題文,正解,別解\nq1,山は？,富士山,ふじさん|フジサン');
@@ -91,7 +91,7 @@ describe('問題集・ジャンル・再回答のCSV', () => {
     const parsed = parseQuestionsCsv(',問題文,答え,別解・正誤判定基準\n1,誰？,夏目漱石（なつめ・そうせき）,○：漱石', { collection: '本' });
     expect(parsed.questions[0].aliases).toContain('夏目漱石');
     expect(parsed.questions[0].aliases).toContain('なつめそうせき');
-    expect(parseQuestionsCsv(questionsCsv(parsed.questions)).questions).toEqual(parsed.questions);
+    expect(parseQuestionsCsv(questionsCsv(parsed.questions)).questions).toEqual(parsed.questions.map(q => ({ ...q, readingHints: '' })));
   });
   it('登録した△だけを再回答にし、正解を優先する', () => {
     const q = { answer: 'カンデラ', aliases: ['candela'], retryAliases: ['cd', 'candela'] };

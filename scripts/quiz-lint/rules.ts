@@ -2,20 +2,20 @@
 // 判定ではなく「直すか、理由を付けて除外するか」を人が決めるための候補を返す。
 import type { IpadicFeatures, Tokenizer } from 'kuromoji';
 import type { Question } from '../../shared/model';
-import { spokenText } from '../../shared/speech';
+import { parseReadingHints, speechParts, spokenText } from '../../shared/speech';
 
 export type Level = 'error' | 'warning' | 'notice';
-export type RuleId = 'comma' | 'length' | 'ending' | 'answerLeak' | 'particle' | 'renyou' | 'bracket' | 'stockPhrase' | 'stemOverlap';
+export type RuleId = 'comma' | 'length' | 'ending' | 'answerLeak' | 'particle' | 'renyou' | 'bracket' | 'stockPhrase' | 'stemOverlap' | 'speechReading';
 export type Field = 'text' | 'reading';
 export interface Finding { id: string; rule: RuleId; level: Level; field: Field; message: string }
 /** 問題ID → 規則 → 除外の理由 */
 export type Allowlist = Record<string, Partial<Record<RuleId, string>>>;
-export type LintQuestion = Pick<Question, 'id' | 'text' | 'answer' | 'aliases'> & { reading?: string };
+export type LintQuestion = Pick<Question, 'id' | 'text' | 'answer' | 'aliases'> & { reading?: string; readingHints?: string };
 
-export const ruleIds: readonly RuleId[] = ['comma', 'length', 'ending', 'answerLeak', 'particle', 'renyou', 'bracket', 'stockPhrase', 'stemOverlap'];
+export const ruleIds: readonly RuleId[] = ['comma', 'length', 'ending', 'answerLeak', 'particle', 'renyou', 'bracket', 'stockPhrase', 'stemOverlap', 'speechReading'];
 export const ruleNames: Record<RuleId, string> = {
   comma: '読点', length: '字数', ending: '文末', answerLeak: '答えの字面', particle: '助詞と疑問詞',
-  renyou: '連用中止', bracket: '括弧', stockPhrase: '手垢述語', stemOverlap: '語幹重複',
+  renyou: '連用中止', bracket: '括弧', stockPhrase: '手垢述語', stemOverlap: '語幹重複', speechReading: '読み',
 };
 export const lengthRange = { min: 40, max: 75 } as const;
 
@@ -158,6 +158,22 @@ function repeatedStems(text: string): string[] {
   return [...counts].filter(([gram, n]) => n >= 2 && inTail.has(gram) && !commonFragments.has(gram)).map(([gram]) => gram);
 }
 
+// 音声合成が読み誤りやすい語。単独の形態素として現れたときだけ候補にする。
+const ambiguousWords = new Set(['表', '方', '上手', '下手', '今日', '明日', '昨日', '一日', '生物', '人気', '大家', '市場', '最中', '風車', '目下', '心中', '寒気', '色紙', '礼拝', '末期', '分別', '見物', '工夫', '大事', '後世', '仮名', '一行', '上方', '国境', '黒子', '生花', '日向', '十分', '一時', '追従', '白夜', '分泌', '目途', '役所', '遊説', '頭数', '施行', '重複', '早急', '口腔', '開眼', '細目', '辛子', '流布']);
+/** 読み指定・読み上げ用文章で覆われていない、英単語・読みの割れる語・辞書にない漢字語を返す。 */
+export function readingCandidates(q: Pick<LintQuestion, 'text' | 'reading' | 'readingHints'>, tokenizer: Tokenizer<IpadicFeatures>): string[] {
+  const parts = speechParts(q.reading?.trim() ? q.reading : q.text, parseReadingHints(q.readingHints ?? '').hints);
+  const found = new Set<string>();
+  for (const part of parts.filter(p => !p.reading)) {
+    for (const m of part.text.matchAll(/[A-Za-z][A-Za-z'’.-]*[A-Za-z]/g)) if (/[a-z]/.test(m[0])) found.add(m[0]);
+    for (const t of tokenizer.tokenize(part.text)) {
+      if (!/\p{Script=Han}/u.test(t.surface_form)) continue;
+      if (ambiguousWords.has(t.surface_form) || t.word_type === 'UNKNOWN' || !t.reading || t.reading === '*') found.add(t.surface_form);
+    }
+  }
+  return [...found];
+}
+
 export function lintQuestion(q: LintQuestion, tokenizer: Tokenizer<IpadicFeatures>): Finding[] {
   const findings: Finding[] = [];
   const push = (rule: RuleId, level: Level, field: Field, message: string) => findings.push({ id: q.id, rule, level, field, message });
@@ -189,6 +205,8 @@ export function lintQuestion(q: LintQuestion, tokenizer: Tokenizer<IpadicFeature
   if (phrases.length) push('stockPhrase', phrases.length >= 2 ? 'warning' : 'notice', 'text', `「知られる・親しまれる・有名」が${phrases.length}回あります（連体形で直接つなげないか確認）`);
   const stems = repeatedStems(q.text);
   if (stems.length) push('stemOverlap', 'warning', 'text', `同じ語幹が繰り返されています：${stems.map(s => `「${s}」`).join('')}`);
+  const readings = readingCandidates(q, tokenizer);
+  if (readings.length) push('speechReading', 'warning', q.reading?.trim() ? 'reading' : 'text', `読み誤りやすい語があります：${readings.map(r => `「${r}」`).join('')}（読み指定に「語=読み」を加える。既定の読みで正しければ理由を付けて除外）`);
   return findings;
 }
 

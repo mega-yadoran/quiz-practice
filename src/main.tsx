@@ -4,7 +4,7 @@ import { api, download } from './api';
 import { Icon } from './icons';
 import { parseQuestionsCsv, questionsCsv, sampleQuestions } from '../shared/csv';
 import type { PracticeState, Question, QuestionRow, Settings, Stats } from '../shared/model';
-import { spokenText, type SpeechConfig } from '../shared/speech';
+import { parseReadingHints, plainSpeech, speechParts, type ReadingHint, type SpeechConfig } from '../shared/speech';
 import type { CollectionSummary } from '../shared/collections';
 import { practiceLabel, type PracticeOptions } from '../shared/practice';
 import { announceQuestion, isNewCorrectResult, playCorrectAnswer } from './speech';
@@ -177,7 +177,7 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
       }
       if (!('speechSynthesis' in window)) { setStage('ready'); setSpeechError('このブラウザでは読み上げを利用できません。「文字を見て回答」から練習できます。'); return; }
       const generation = token.current;
-      const text = spokenText(attempt.reading || attempt.text);
+      const text = plainSpeech(speechParts(attempt.reading || attempt.text, parseReadingHints(attempt.readingHints).hints, speechConfig.dictionary));
       if (!text) { setStage('ready'); setSpeechError('括弧内を除くと読み上げ文が空になります。問題文を確認してください。'); return; }
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'ja-JP'; u.rate = settings.rate;
@@ -474,7 +474,7 @@ function RoutedQuestionEditor({ id, onClose, onSaved }: { id?: string; onClose: 
 }
 
 function QuestionEditor({ question, onClose, onSaved }: { question: Question | null; onClose: () => void; onSaved: () => void }) {
-  const [q, setQ] = useState<Question>(question ?? { id: `q-${crypto.randomUUID().slice(0, 8)}`, text: '', answer: '', aliases: [], retryAliases: [], collection: '', majorCategory: '', minorCategory: '', reading: '', category: '', source: '', note: '' });
+  const [q, setQ] = useState<Question>(question ?? { id: `q-${crypto.randomUUID().slice(0, 8)}`, text: '', answer: '', aliases: [], retryAliases: [], collection: '', majorCategory: '', minorCategory: '', reading: '', readingHints: '', category: '', source: '', note: '' });
   const [aliases, setAliases] = useState(question?.aliases.join('\n') ?? '');
   const [retryAliases, setRetryAliases] = useState(question?.retryAliases.join('\n') ?? '');
   const [collections, setCollections] = useState<{ name: string }[]>([]);
@@ -495,7 +495,7 @@ function QuestionEditor({ question, onClose, onSaved }: { question: Question | n
     <div className="form-columns"><label>正解 <span className="required">必須</span><input required maxLength={300} value={q.answer} onChange={e => change('answer', e.target.value)} placeholder="例：富士山" /></label><label>分野<input maxLength={100} value={q.category} onChange={e => change('category', e.target.value)} placeholder="例：地理" /></label></div>
     <label>正解として認める別表記<textarea rows={2} value={aliases} onChange={e => setAliases(e.target.value)} placeholder={'ふじさん\nフジサン'} /><small>1行に1つずつ。ひらがな・カタカナの違いは自動では吸収しません。</small></label>
     <label>「もう一回」と聞き直す答え（△）<textarea rows={2} value={retryAliases} onChange={e => setRetryAliases(e.target.value)} /><small>1行に1つずつ。正誤を確定せず、同じ問題に再回答します。</small></label>
-    <details className="advanced"><summary>読み上げ・出典・メモを設定</summary><label>読み上げ用の問題文<textarea rows={3} maxLength={4000} value={q.reading} onChange={e => change('reading', e.target.value)} /></label><label>出典<input maxLength={1000} value={q.source} onChange={e => change('source', e.target.value)} /></label><label>メモ・解説<textarea rows={3} maxLength={4000} value={q.note} onChange={e => change('note', e.target.value)} /></label></details>
+    <details className="advanced"><summary>読み上げ・出典・メモを設定</summary><label>読み上げ用の問題文<textarea rows={3} maxLength={4000} value={q.reading} onChange={e => change('reading', e.target.value)} /></label><label>読み指定<input maxLength={2000} value={q.readingHints ?? ''} onChange={e => change('readingHints', e.target.value)} placeholder="例：表=ひょう|Babbage=バベッジ" /><small>読み間違える語だけを「語=読み」で指定し、| で区切ります。^ と ! でアクセントも指定できます（例：箸=^は!し）。</small></label><label>出典<input maxLength={1000} value={q.source} onChange={e => change('source', e.target.value)} /></label><label>メモ・解説<textarea rows={3} maxLength={4000} value={q.note} onChange={e => change('note', e.target.value)} /></label></details>
     <div className="modal-actions"><button className="button secondary" type="button" disabled={busy} onClick={onClose}>キャンセル</button><button className="button primary" disabled={busy}>{busy ? '保存しています…' : '保存する'}</button></div>
   </form></Modal>;
 }
@@ -573,6 +573,27 @@ function History({ stats }: { stats: Stats | null }) {
   return <><div className="stats-grid"><Stat label="これまでの解答" value={stats?.answered} unit="問" icon="book" /><Stat label="正解した回数" value={stats?.correct} unit="問" icon="check" /><Stat label="今日の解答" value={stats?.today} unit="問" icon="headphones" /></div><section className="card"><div className="list-heading"><h2>これまでの練習<span>{total} 件</span></h2></div>{error && <ErrorBox error={error} retry={() => setVersion(v => v + 1)} />}{loading ? <Loading /> : !rows.length ? <Empty icon="history" title="解答履歴はありません"></Empty> : <div className="history-list">{rows.map(r => <article key={r.id} className="history-row"><span className={`history-symbol ${r.skipped ? 'skipped' : r.correct ? 'correct' : 'incorrect'}`} aria-label={r.skipped ? 'スキップ' : r.correct ? '正解' : '不正解'}><Icon name={r.skipped ? 'arrow' : r.correct ? 'check' : 'close'} /></span><div><time>{new Date(r.answered_at).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })}</time><h3>{r.question_text}</h3>{!!r.hidden && <span className="hidden-badge">非表示</span>}<AnswerDetails answer={r.answer} aliases={r.aliases} submittedAnswer={r.skipped ? '未回答（正解率の集計対象外）' : r.submitted_answer} />{!!r.overridden && <small>自分で正解扱いに変更</small>}</div></article>)}</div>}<Pager page={page} total={total} onChange={setPage} /></section></>;
 }
 
+function SpeechDictionary() {
+  const [entries, setEntries] = useState<ReadingHint[] | null>(null);
+  const [term, setTerm] = useState('');
+  const [reading, setReading] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = () => api<{ entries: ReadingHint[] }>('/speech/dictionary').then(d => setEntries(d.entries)).catch(e => setError((e as Error).message));
+  useEffect(() => { void load(); }, []);
+  const run = async (fn: () => Promise<unknown>) => { setBusy(true); setError(''); try { await fn(); await load(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  return <section className="card settings-card"><div className="section-label"><Icon name="volume" />読みの辞書</div>
+    <form className="dictionary-form" onSubmit={e => { e.preventDefault(); void run(async () => { await api('/speech/dictionary', { method: 'PUT', body: { term, reading } }); setTerm(''); setReading(''); }); }}>
+      <label>語<input required maxLength={50} value={term} onChange={e => setTerm(e.target.value)} placeholder="例：Babbage" /></label>
+      <label>読み<input required maxLength={100} value={reading} onChange={e => setReading(e.target.value)} placeholder="例：バベッジ" /></label>
+      <button className="button primary" disabled={busy}>{busy ? '処理しています…' : '登録'}</button>
+    </form>
+    <p className="small-note">全ての問題の読み上げに使います。同じ語に問題ごとの読み指定がある場合は、そちらを優先します。</p>
+    {error && <ErrorBox error={error} />}
+    {entries === null ? <Loading /> : entries.length > 0 && <ul className="dictionary-list">{entries.map(e => <li key={e.term}><span><strong>{e.term}</strong>{e.reading}</span><button className="icon-button" disabled={busy} aria-label={`「${e.term}」を辞書から削除`} onClick={() => { setTerm(e.term); setReading(e.reading); void run(() => api('/speech/dictionary', { method: 'DELETE', body: { term: e.term } })); }}><Icon name="close" /></button></li>)}</ul>}
+  </section>;
+}
+
 function Preferences({ settings, onSave }: { settings: Settings; onSave: (s: Settings) => void }) {
   const [draft, setDraft] = useState(settings);
   const [busy, setBusy] = useState(false);
@@ -588,7 +609,7 @@ function Preferences({ settings, onSave }: { settings: Settings; onSave: (s: Set
       setMessage(csv ? '問題のCSVを書き出しました。再取り込みにも使えます。' : '問題・お気に入り・履歴・進み具合・設定をJSONに書き出しました。');
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  return <div className="settings-grid"><section className="card settings-card"><div className="section-label"><Icon name="volume" />練習の設定</div><form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); setMessage(''); try { const s = await api<Settings>('/settings', { method: 'PUT', body: draft }); onSave(s); setMessage('設定を保存しました。'); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><label className="range-label">読み上げ速度<strong>{draft.rate.toFixed(1)} 倍</strong><input type="range" min="0.5" max="2" step="0.1" value={draft.rate} onChange={e => setDraft({ ...draft, rate: Number(e.target.value) })} /></label><div className="range-markers"><span>ゆっくり</span><span>はやく</span></div><label className="toggle-label"><div><strong>問題文を常に表示</strong></div><input type="checkbox" role="switch" checked={draft.showQuestion} onChange={e => setDraft({ ...draft, showQuestion: e.target.checked })} /></label><button className="button primary" disabled={busy}>{busy ? '処理しています…' : '設定を保存'}</button></form></section><section className="card settings-card"><div className="section-label"><Icon name="download" />データの書き出し</div><div className="export-actions"><button className="button secondary" disabled={busy} onClick={() => void backup(true)}><Icon name="download" />問題をCSVで保存</button><button className="button secondary" disabled={busy} onClick={() => void backup(false)}><Icon name="download" />全データをJSONで保存</button></div><p className="small-note">JSONからの一括復元画面は初版の対象外です。完全な復元用バックアップの作成手順はREADMEに記載しています。</p></section>{error && <ErrorBox error={error} />}{message && <div className="success" role="status"><Icon name="check" />{message}</div>}</div>;
+  return <div className="settings-grid"><section className="card settings-card"><div className="section-label"><Icon name="volume" />練習の設定</div><form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); setMessage(''); try { const s = await api<Settings>('/settings', { method: 'PUT', body: draft }); onSave(s); setMessage('設定を保存しました。'); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><label className="range-label">読み上げ速度<strong>{draft.rate.toFixed(1)} 倍</strong><input type="range" min="0.5" max="2" step="0.1" value={draft.rate} onChange={e => setDraft({ ...draft, rate: Number(e.target.value) })} /></label><div className="range-markers"><span>ゆっくり</span><span>はやく</span></div><label className="toggle-label"><div><strong>問題文を常に表示</strong></div><input type="checkbox" role="switch" checked={draft.showQuestion} onChange={e => setDraft({ ...draft, showQuestion: e.target.checked })} /></label><button className="button primary" disabled={busy}>{busy ? '処理しています…' : '設定を保存'}</button></form></section><section className="card settings-card"><div className="section-label"><Icon name="download" />データの書き出し</div><div className="export-actions"><button className="button secondary" disabled={busy} onClick={() => void backup(true)}><Icon name="download" />問題をCSVで保存</button><button className="button secondary" disabled={busy} onClick={() => void backup(false)}><Icon name="download" />全データをJSONで保存</button></div><p className="small-note">JSONからの一括復元画面は初版の対象外です。完全な復元用バックアップの作成手順はREADMEに記載しています。</p></section><SpeechDictionary />{error && <ErrorBox error={error} />}{message && <div className="success" role="status"><Icon name="check" />{message}</div>}</div>;
 }
 
 createRoot(document.getElementById('root')!).render(<App />);

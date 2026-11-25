@@ -1,8 +1,8 @@
 import Papa from 'papaparse';
 import { questionSchema, type Question } from './model';
 
-export const csvHeaders = ['id', 'text', 'answer', 'aliases', 'retryAliases', 'collection', 'majorCategory', 'minorCategory', 'reading', 'category', 'source', 'note'] as const;
-const names: Record<string, string> = { '問題ID': 'id', '問題文': 'text', '正解': 'answer', '答え': 'answer', '問題集': 'collection', '大ジャンル': 'majorCategory', '小ジャンル': 'minorCategory', 'もう一回': 'retryAliases', '別解': 'aliases', '読み上げ用': 'reading', '分野': 'category', '出典': 'source', 'メモ': 'note' };
+export const csvHeaders = ['id', 'text', 'answer', 'aliases', 'retryAliases', 'collection', 'majorCategory', 'minorCategory', 'reading', 'readingHints', 'category', 'source', 'note'] as const;
+const names: Record<string, string> = { '問題ID': 'id', '問題文': 'text', '正解': 'answer', '答え': 'answer', '問題集': 'collection', '大ジャンル': 'majorCategory', '小ジャンル': 'minorCategory', 'もう一回': 'retryAliases', '別解': 'aliases', '読み上げ用': 'reading', '読み指定': 'readingHints', '分野': 'category', '出典': 'source', 'メモ': 'note' };
 
 // Scope numbered source rows to their collection; encoding is stable and avoids collisions.
 export function collectionId(collection: string, id: string): string {
@@ -107,7 +107,7 @@ export function parseQuestionsCsv(csv: string, options: { collection?: string } 
   return { questions, errors };
 }
 export function questionsCsv(questions: Question[]): string {
-  return '\uFEFF' + Papa.unparse({ fields: [...csvHeaders], data: questions.map(q => csvHeaders.map(h => h === 'aliases' || h === 'retryAliases' ? q[h].join('|') : q[h])) });
+  return '\uFEFF' + Papa.unparse({ fields: [...csvHeaders], data: questions.map(q => csvHeaders.map(h => h === 'aliases' || h === 'retryAliases' ? q[h].join('|') : q[h] ?? '')) });
 }
 export const sampleQuestions: Question[] = [
   { id: 'sample-001', text: '日本で最も高い山は何でしょう？', answer: '富士山', aliases: ['ふじさん', 'フジサン'], reading: '', category: '地理', source: '動作確認用の例題', note: '標高は3,776メートルです。' },

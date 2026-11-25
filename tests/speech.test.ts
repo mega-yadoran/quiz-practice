@@ -16,22 +16,22 @@ describe('Google音声', () => {
   });
   it('読み上げ用の文章でも括弧を除き、空になる場合は送信しない', async () => {
     const fetcher = vi.fn().mockResolvedValue(Response.json({ audioContent: btoa('MP3') })); vi.stubGlobal('fetch', fetcher);
-    await synthesize('瘤（こぶ）(注釈)', 'test-key', voice);
+    await synthesize('瘤（こぶ）(注釈)', '', [], 'test-key', voice);
     expect(JSON.parse(fetcher.mock.calls[0][1].body).input.text).toBe('瘤');
-    await expect(synthesize('（よみだけ）', 'test-key', voice)).rejects.toThrow('空になります');
+    await expect(synthesize('（よみだけ）', '', [], 'test-key', voice)).rejects.toThrow('空になります');
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('APIキー未設定・不正な音声名・UTF-8上限超過では外部に送らない', async () => {
     const fetcher = vi.fn(); vi.stubGlobal('fetch', fetcher);
-    await expect(synthesize('問題', '', voice)).rejects.toThrow('未設定');
-    await expect(synthesize('問題', 'test-key', 'invalid')).rejects.toThrow('音声の名前');
-    await expect(synthesize('あ'.repeat(1667), 'test-key', voice)).rejects.toThrow('5,000');
+    await expect(synthesize('問題', '', [], '', voice)).rejects.toThrow('未設定');
+    await expect(synthesize('問題', '', [], 'test-key', 'invalid')).rejects.toThrow('音声の名前');
+    await expect(synthesize('あ'.repeat(1667), '', [], 'test-key', voice)).rejects.toThrow('5,000');
     expect(fetcher).not.toHaveBeenCalled();
   });
   it.each(['ja-JP-Chirp3-HD-Kore', 'ja-JP-Standard-D'])('日本語の音声%sを指定し、キーをヘッダーだけに入れてMP3を受け取る', async (voice) => {
     const fetcher = vi.fn().mockResolvedValue(Response.json({ audioContent: btoa('MP3') }));
     vi.stubGlobal('fetch', fetcher);
-    expect(new TextDecoder().decode(await synthesize('問題', 'test-key', voice))).toBe('MP3');
+    expect(new TextDecoder().decode(await synthesize('問題', '', [], 'test-key', voice))).toBe('MP3');
     const [url, request] = fetcher.mock.calls[0];
     expect(url).toBe('https://texttospeech.googleapis.com/v1/text:synthesize');
     expect(request.headers['x-goog-api-key']).toBe('test-key');
@@ -39,14 +39,14 @@ describe('Google音声', () => {
   });
   it('Googleのエラー本文や秘密値を利用者に返さない', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('secret-test-key', { status: 403 })));
-    await expect(synthesize('問題', 'test-key', voice)).rejects.toThrow('認証に失敗');
+    await expect(synthesize('問題', '', [], 'test-key', voice)).rejects.toThrow('認証に失敗');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('secret-test-key', { status: 429 })));
-    await expect(synthesize('問題', 'test-key', voice)).rejects.toThrow('利用上限');
+    await expect(synthesize('問題', '', [], 'test-key', voice)).rejects.toThrow('利用上限');
   });
   it('出題スナップショットの読み上げ文を使い、本文や正解の任意送信を受け付けない', async () => {
-    const first = vi.fn().mockResolvedValue({ question_text: '元の本文', reading: 'よみあげ文' });
+    const first = vi.fn().mockResolvedValue({ question_text: '元の本文', reading: 'よみあげ文', readingHints: '' });
     const bind = vi.fn().mockReturnValue({ first });
-    const env = { ENVIRONMENT: 'local', TTS_PROVIDER: 'google', GOOGLE_TTS_API_KEY: 'test-key', DB: { prepare: () => ({ bind }) } } as unknown as Bindings;
+    const env = { ENVIRONMENT: 'local', TTS_PROVIDER: 'google', GOOGLE_TTS_API_KEY: 'test-key', DB: { prepare: () => ({ bind, all: async () => ({ results: [] }) }) } } as unknown as Bindings;
     const fetcher = vi.fn().mockResolvedValue(Response.json({ audioContent: btoa('MP3') })); vi.stubGlobal('fetch', fetcher);
     const request = (body: unknown) => app.request('http://127.0.0.1/api/speech', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, env);
     expect((await request({ text: '任意の文章' })).status).toBe(400);

@@ -1,10 +1,32 @@
 /// <reference types="node" />
-// 作問リンタ。使い方: npm run lint:questions -- <CSV> [<CSV>...] [--allow 除外.json] [--json] [--no-notice]
+// 作問リンタ。使い方: npm run lint:questions -- <CSV> [<CSV>...] [--allow 除外.json] [--json] [--no-notice] [--profile suahl]
 // 出荷停止の項目が残ると終了コード1、CSVや除外ファイルを読めないと2で終わる。
 import fs from 'node:fs';
 import { parseQuestionsCsv } from '../shared/csv';
 import { loadTokenizer } from './quiz-lint/tokenizer';
-import { applyAllowlist, lintQuestion, parseAllowlist, ruleNames, type Finding, type LintResult } from './quiz-lint/rules';
+import { applyAllowlist, lintQuestion, parseAllowlist, quotedMask, ruleNames, spokenLength, type Finding, type LintQuestion, type LintResult } from './quiz-lint/rules';
+
+// 大会の傾向に合わせた基準。suahl はスアールのマンスリーカップ（2026年11月の310問：読み上げ字数の10〜90%点が47〜89字、読点2個が36%）に合わせる。
+const profiles = { suahl: { length: { min: 45, max: 90 }, maxCommas: 2 } } as const;
+type Profile = keyof typeof profiles;
+
+function applyProfile(q: LintQuestion, findings: Finding[], profile: Profile | undefined): Finding[] {
+  if (!profile) return findings;
+  const p = profiles[profile];
+  return findings.flatMap(f => {
+    if (f.rule === 'comma') {
+      const mask = quotedMask(q.text);
+      let commas = 0;
+      for (let i = 0; i < q.text.length; i++) if (q.text[i] === '、' && !mask[i]) commas++;
+      return commas <= p.maxCommas ? [] : [{ ...f, message: `「」『』（）の外の読点が${commas}個あります（${profile}基準は${p.maxCommas}個まで。3項目以上の列挙なら理由を付けて除外）` }];
+    }
+    if (f.rule === 'length') {
+      const { length } = spokenLength(q);
+      return length >= p.length.min && length <= p.length.max ? [] : [{ ...f, message: `読み上げ部分が${length}字です（${profile}基準は${p.length.min}〜${p.length.max}字）` }];
+    }
+    return [f];
+  });
+}
 
 const levelNames = { error: '停止', warning: '警告', notice: '注意' } as const;
 
@@ -18,18 +40,23 @@ function readCsv(file: string): string {
 
 function main(args: string[]): Promise<number> | number {
   const files: string[] = [];
-  let allowPath: string | undefined, json = false, notices = true;
+  let allowPath: string | undefined, json = false, notices = true, profile: Profile | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--allow') allowPath = args[++i];
     else if (args[i] === '--json') json = true;
     else if (args[i] === '--no-notice') notices = false;
+    else if (args[i] === '--profile') {
+      const name = args[++i];
+      if (!(name in profiles)) { console.error(`不明な基準: ${name}（使えるもの: ${Object.keys(profiles).join(', ')}）`); return 2; }
+      profile = name as Profile;
+    }
     else files.push(args[i]);
   }
-  if (!files.length) { console.error('使い方: npm run lint:questions -- <CSV> [--allow 除外.json] [--json] [--no-notice]'); return 2; }
-  return run(files, allowPath, json, notices);
+  if (!files.length) { console.error('使い方: npm run lint:questions -- <CSV> [--allow 除外.json] [--json] [--no-notice] [--profile suahl]'); return 2; }
+  return run(files, allowPath, json, notices, profile);
 }
 
-async function run(files: string[], allowPath: string | undefined, json: boolean, notices: boolean): Promise<number> {
+async function run(files: string[], allowPath: string | undefined, json: boolean, notices: boolean, profile?: Profile): Promise<number> {
   const tokenizer = await loadTokenizer();
   const reports: (LintResult & { file: string; count: number; allowFile?: string })[] = [];
   let failed = false;
@@ -44,7 +71,7 @@ async function run(files: string[], allowPath: string | undefined, json: boolean
       if (parsed.errors.length) { console.error(`${allowFile}: 除外ファイルが不正です\n  ${parsed.errors.join('\n  ')}`); return 2; }
       allow = parsed.allow;
     }
-    const findings = questions.flatMap(q => lintQuestion(q, tokenizer)).filter(f => notices || f.level !== 'notice');
+    const findings = questions.flatMap(q => applyProfile(q, lintQuestion(q, tokenizer), profile)).filter(f => notices || f.level !== 'notice');
     const result = applyAllowlist(findings, allow, new Set(questions.map(q => q.id)));
     reports.push({ file, count: questions.length, allowFile: fs.existsSync(allowFile) ? allowFile : undefined, ...result });
     if (result.findings.some(f => f.level === 'error')) failed = true;

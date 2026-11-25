@@ -110,3 +110,5 @@
 .floating-text-toggle:active:not(:disabled){transform:translateX(-50%) translateY(1px)}
 @media(max-width:1150px){.floating-text-toggle{left:calc(50% + 109px)}}
 @media(max-width:700px){.floating-text-toggle{left:50%;bottom:calc(76px + env(safe-area-inset-bottom));min-height:44px;font-size:12px}}
+.dictionary-form{display:grid;grid-template-columns:1fr 1fr auto;gap:10px;align-items:end}.dictionary-form label{display:block;font-size:12px;color:#64775c}.dictionary-form input{width:100%;display:block;margin-top:6px}.dictionary-list{list-style:none;padding:0;margin:12px 0 0;max-height:360px;overflow:auto}.dictionary-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--border);padding:6px 0;font-size:13px}.dictionary-list li span{display:flex;gap:12px;flex-wrap:wrap;min-width:0;overflow-wrap:anywhere}.dictionary-list strong{font-weight:550}
+@media(max-width:700px){.dictionary-form{grid-template-columns:1fr}.dictionary-form .button{width:100%}}

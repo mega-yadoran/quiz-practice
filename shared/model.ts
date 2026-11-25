@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { parseReadingHints } from './speech';
 
 export const questionSchema = z.object({
   id: z.string().trim().min(1).max(100).regex(/^[\p{L}\p{N}_.-]+$/u, 'IDは文字・数字・ハイフン・アンダースコアで指定してください'),
@@ -10,6 +11,8 @@ export const questionSchema = z.object({
   majorCategory: z.string().trim().max(100).default(''),
   minorCategory: z.string().trim().max(100).default(''),
   reading: z.string().trim().max(4000).default(''),
+  // Omitted (e.g. a CSV without the column) keeps the stored hints when an existing question is updated.
+  readingHints: z.string().trim().max(2000).superRefine((v, ctx) => { for (const message of parseReadingHints(v).errors) ctx.addIssue({ code: 'custom', message }); }).optional(),
   category: z.string().trim().max(100).default(''),
   source: z.string().trim().max(1000).default(''),
   note: z.string().trim().max(4000).default(''),
@@ -38,6 +41,7 @@ export interface PracticeAttempt {
   questionId: string;
   text: string;
   reading: string;
+  readingHints: string;
   category: string;
   collection: string;
   majorCategory: string;

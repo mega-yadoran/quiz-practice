@@ -4,7 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { z } from 'zod';
 import { judgeAnswer, questionSchema, type PracticeState, type Question } from '../shared/model';
 import { collectionNameSchema, renameCollectionSchema, deleteCollectionSchema } from '../shared/collections';
-import { speechRequestSchema } from '../shared/speech';
+import { dictionaryEntrySchema, dictionaryTermSchema, speechRequestSchema, type ReadingHint } from '../shared/speech';
 import { practiceScopeSchema, practiceNextSchema } from '../shared/practice';
 import { visibilitySchema } from '../shared/visibility';
 import { SpeechError, synthesize } from './speech';
@@ -23,7 +23,7 @@ export interface Bindings {
 type Env = { Bindings: Bindings; Variables: { email: string } };
 type DbQuestion = Omit<Question, 'aliases' | 'retryAliases'> & { aliases: string; retryAliases: string; favorite: number; hidden: number };
 type DbAttempt = {
-  id: string; round_id: number; question_id: string; question_text: string; reading: string;
+  id: string; round_id: number; question_id: string; question_text: string; reading: string; readingHints: string;
   answer: string; aliases: string; retryAliases: string; collection: string; majorCategory: string; minorCategory: string; retry_requested: number; category: string; note: string; source: string;
   submitted_answer: string | null; correct: number | null; overridden: number; skipped: number;
   cancelled: number; issued_at: string; answered_at: string | null; favorite: number; hidden: number;
@@ -71,18 +71,33 @@ app.onError((err, c) => {
 });
 app.get('/api/me', c => c.json({ email: c.get('email'), local: c.env.ENVIRONMENT === 'local' }));
 
-app.get('/api/speech/config', c => c.json({
+async function speechDictionary(db: D1Database): Promise<ReadingHint[]> {
+  return (await db.prepare('SELECT term,reading FROM speech_dictionary ORDER BY term').all<ReadingHint>()).results;
+}
+app.get('/api/speech/config', async c => c.json({
   provider: c.env.TTS_PROVIDER === 'google' ? 'google' : 'browser',
   configured: Boolean(c.env.GOOGLE_TTS_API_KEY),
   voice: c.env.GOOGLE_TTS_VOICE || 'ja-JP-Standard-D',
+  dictionary: await speechDictionary(c.env.DB),
 }));
+app.get('/api/speech/dictionary', async c => c.json({ entries: await speechDictionary(c.env.DB) }));
+app.put('/api/speech/dictionary', async c => {
+  const entry = dictionaryEntrySchema.parse(await c.req.json());
+  await c.env.DB.prepare("INSERT INTO speech_dictionary(term,reading) VALUES(?,?) ON CONFLICT(term) DO UPDATE SET reading=excluded.reading,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')").bind(entry.term, entry.reading).run();
+  return c.json(entry);
+});
+app.delete('/api/speech/dictionary', async c => {
+  const { term } = z.object({ term: dictionaryTermSchema }).parse(await c.req.json());
+  await c.env.DB.prepare('DELETE FROM speech_dictionary WHERE term=?').bind(term).run();
+  return c.json({ ok: true });
+});
 app.post('/api/speech', async c => {
   if (c.env.TTS_PROVIDER !== 'google') return c.json({ error: 'Google音声は有効になっていません。' }, 503);
   const { attemptId } = speechRequestSchema.parse(await c.req.json());
-  const attempt = await c.env.DB.prepare('SELECT a.question_text,a.reading FROM attempts a JOIN questions q ON q.id=a.question_id WHERE a.id=? AND a.cancelled=0 AND q.deleted_at IS NULL').bind(attemptId).first<{ question_text: string; reading: string }>();
+  const attempt = await c.env.DB.prepare('SELECT a.question_text,a.reading,a.readingHints FROM attempts a JOIN questions q ON q.id=a.question_id WHERE a.id=? AND a.cancelled=0 AND q.deleted_at IS NULL').bind(attemptId).first<{ question_text: string; reading: string; readingHints: string }>();
   if (!attempt) return c.json({ error: '出題が見つかりません。' }, 404);
   try {
-    const audio = await synthesize(attempt.reading || attempt.question_text, c.env.GOOGLE_TTS_API_KEY || '', c.env.GOOGLE_TTS_VOICE || 'ja-JP-Standard-D');
+    const audio = await synthesize(attempt.reading || attempt.question_text, attempt.readingHints, await speechDictionary(c.env.DB), c.env.GOOGLE_TTS_API_KEY || '', c.env.GOOGLE_TTS_VOICE || 'ja-JP-Standard-D');
     return new Response(audio, { headers: { ...Object.fromEntries(c.res.headers), 'Content-Type': 'audio/mpeg', 'Cache-Control': 'no-store' } });
   } catch (error) {
     if (error instanceof SpeechError) return c.json({ error: error.message }, error.status);
@@ -95,11 +110,11 @@ function ensureCollection(db: D1Database, name: string) {
   return db.prepare('INSERT OR IGNORE INTO question_sets(name) VALUES(?)').bind(name);
 }
 function upsertQuestion(db: D1Database, q: Question) {
-  return db.prepare(`INSERT INTO questions(id,text,answer,aliases,reading,category,source,note,random_key,collection,majorCategory,minorCategory,retryAliases)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text,answer=excluded.answer,
-    aliases=excluded.aliases,reading=excluded.reading,category=excluded.category,source=excluded.source,
+  return db.prepare(`INSERT INTO questions(id,text,answer,aliases,reading,category,source,note,random_key,collection,majorCategory,minorCategory,retryAliases,readingHints)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET text=excluded.text,answer=excluded.answer,
+    aliases=excluded.aliases,reading=excluded.reading,readingHints=CASE WHEN ? THEN excluded.readingHints ELSE questions.readingHints END,category=excluded.category,source=excluded.source,
     collection=excluded.collection,majorCategory=excluded.majorCategory,minorCategory=excluded.minorCategory,retryAliases=excluded.retryAliases,note=excluded.note,deleted_at=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`)
-    .bind(q.id, q.text, q.answer, JSON.stringify(q.aliases), q.reading, q.category, q.source, q.note, Math.random(), q.collection, q.majorCategory, q.minorCategory, JSON.stringify(q.retryAliases));
+    .bind(q.id, q.text, q.answer, JSON.stringify(q.aliases), q.reading, q.category, q.source, q.note, Math.random(), q.collection, q.majorCategory, q.minorCategory, JSON.stringify(q.retryAliases), q.readingHints ?? '', Number(q.readingHints !== undefined));
 }
 app.get('/api/collections', async c => {
   const rows = await c.env.DB.prepare('SELECT s.name,COUNT(q.id) total FROM question_sets s LEFT JOIN questions q ON q.collection=s.name AND q.deleted_at IS NULL GROUP BY s.name ORDER BY s.name').all();
@@ -180,8 +195,8 @@ app.get('/api/questions/:id', async c => {
 });
 app.post('/api/questions', async c => {
   const q = questionSchema.parse(await c.req.json());
-  const results = await c.env.DB.batch([ensureCollection(c.env.DB, q.collection), c.env.DB.prepare(`INSERT OR IGNORE INTO questions(id,text,answer,aliases,reading,category,source,note,random_key,collection,majorCategory,minorCategory,retryAliases) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .bind(q.id, q.text, q.answer, JSON.stringify(q.aliases), q.reading, q.category, q.source, q.note, Math.random(), q.collection, q.majorCategory, q.minorCategory, JSON.stringify(q.retryAliases))]);
+  const results = await c.env.DB.batch([ensureCollection(c.env.DB, q.collection), c.env.DB.prepare(`INSERT OR IGNORE INTO questions(id,text,answer,aliases,reading,category,source,note,random_key,collection,majorCategory,minorCategory,retryAliases,readingHints) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+    .bind(q.id, q.text, q.answer, JSON.stringify(q.aliases), q.reading, q.category, q.source, q.note, Math.random(), q.collection, q.majorCategory, q.minorCategory, JSON.stringify(q.retryAliases), q.readingHints ?? '')]);
   if (!results[1].meta.changes) return c.json({ error: '同じIDの問題があります。既存の問題を編集するか、別のIDを指定してください。' }, 409);
   return c.json({ ok: true }, 201);
 });
@@ -235,7 +250,7 @@ async function getPractice(db: D1Database, collection: string | null = null, fav
   const remaining = await db.prepare('SELECT EXISTS(SELECT 1 FROM questions q WHERE q.deleted_at IS NULL AND q.hidden=0 AND (? IS NULL OR q.collection=?) AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id)) AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.round_id=? AND a.question_id=q.id)) remaining').bind(collection, collection, Number(favoriteOnly), round.id).first<{ remaining: number }>();
   const state: PracticeState = { collection, round: round.number, total, seen: seen?.count ?? 0, completed: !remaining?.remaining && (!row || row.answered_at !== null), attempt: null };
   if (row) state.attempt = {
-    id: row.id, questionId: row.question_id, text: row.question_text, reading: row.reading,
+    id: row.id, questionId: row.question_id, text: row.question_text, reading: row.reading, readingHints: row.readingHints,
     collection: row.collection, majorCategory: row.majorCategory, minorCategory: row.minorCategory, retryRequested: Boolean(row.retry_requested) && row.answered_at === null, category: row.category, favorite: Boolean(row.favorite), hidden: Boolean(row.hidden), answered: row.answered_at !== null,
     ...(row.answered_at !== null ? { answer: row.answer, aliases: JSON.parse(row.aliases), retryAliases: JSON.parse(row.retryAliases), note: row.note, source: row.source, submittedAnswer: row.submitted_answer ?? '', correct: Boolean(row.correct), overridden: Boolean(row.overridden), skipped: Boolean(row.skipped) } : {}),
   };
@@ -281,8 +296,8 @@ app.post('/api/practice/next', async c => {
   const select = `SELECT q.* FROM questions q WHERE q.deleted_at IS NULL AND q.hidden=0 AND (? IS NULL OR q.collection=?) AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id)) AND q.random_key %COMPARE% ? AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.round_id=? AND a.question_id=q.id) ORDER BY q.random_key,q.id LIMIT 1`;
   const q = await db.prepare(select.replace('%COMPARE%', '>=' )).bind(collection, collection, Number(favoriteOnly), round.start_key, round.id).first<DbQuestion>()
     ?? await db.prepare(select.replace('%COMPARE%', '<')).bind(collection, collection, Number(favoriteOnly), round.start_key, round.id).first<DbQuestion>();
-  if (q) await db.prepare(`INSERT OR IGNORE INTO attempts(id,round_id,question_id,question_text,reading,answer,aliases,category,note,source,collection,majorCategory,minorCategory,retryAliases) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM questions q WHERE id=? AND deleted_at IS NULL AND hidden=0 AND collection=? AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id)) AND EXISTS(SELECT 1 FROM rounds WHERE id=? AND invalidated=0)`)
-    .bind(crypto.randomUUID(), round.id, q.id, q.text, q.reading, q.answer, q.aliases, q.category, q.note, q.source, q.collection, q.majorCategory, q.minorCategory, q.retryAliases, q.id, q.collection, Number(favoriteOnly), round.id).run();
+  if (q) await db.prepare(`INSERT OR IGNORE INTO attempts(id,round_id,question_id,question_text,reading,answer,aliases,category,note,source,collection,majorCategory,minorCategory,retryAliases,readingHints) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM questions q WHERE id=? AND deleted_at IS NULL AND hidden=0 AND collection=? AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id)) AND EXISTS(SELECT 1 FROM rounds WHERE id=? AND invalidated=0)`)
+    .bind(crypto.randomUUID(), round.id, q.id, q.text, q.reading, q.answer, q.aliases, q.category, q.note, q.source, q.collection, q.majorCategory, q.minorCategory, q.retryAliases, q.readingHints ?? '', q.id, q.collection, Number(favoriteOnly), round.id).run();
   await db.prepare('UPDATE settings SET last_practice_round=? WHERE id=1').bind(round.id).run();
   return c.json(await getPractice(db, collection, favoriteOnly));
 });
@@ -338,8 +353,9 @@ app.get('/api/export', async c => {
     c.env.DB.prepare('SELECT * FROM settings'),
     c.env.DB.prepare('SELECT * FROM question_sets ORDER BY name'),
     c.env.DB.prepare('SELECT * FROM questions WHERE deleted_at IS NOT NULL ORDER BY id'),
+    c.env.DB.prepare('SELECT * FROM speech_dictionary ORDER BY term'),
   ]);
-  return c.json({ version: 3, deletedQuestions: results[6].results, collections: results[5].results, exportedAt: new Date().toISOString(), questions: results[0].results.map(row => ({ ...row, aliases: JSON.parse(row.aliases as string), retryAliases: JSON.parse(row.retryAliases as string) })), favorites: results[1].results, rounds: results[2].results, attempts: results[3].results, settings: results[4].results });
+  return c.json({ version: 3, speechDictionary: results[7].results, deletedQuestions: results[6].results, collections: results[5].results, exportedAt: new Date().toISOString(), questions: results[0].results.map(row => ({ ...row, aliases: JSON.parse(row.aliases as string), retryAliases: JSON.parse(row.retryAliases as string) })), favorites: results[1].results, rounds: results[2].results, attempts: results[3].results, settings: results[4].results });
 });
 app.all('/api/*', c => c.json({ error: '指定された操作が見つかりません。' }, 404));
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));

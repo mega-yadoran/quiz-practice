@@ -49,13 +49,14 @@ description: 「〇〇に関連するジャンルからN問作って」のよう
 - 【前フリを易しく】：無名な答えなので、前半に答えと強く結び付く手がかり（代表的な作品・所在地・肩書き）を入れ、聞いた人が思い出せる道筋を作る。
 - 印の答えの扱いは `checked.json` の `clue` に残っている。作問の下書きにも印を写し、問題数の半分を超えていないことを確かめる。
 
-取り込み用CSV（`id,text,answer,aliases,retryAliases,collection,majorCategory,minorCategory,reading,category,source,note`）を `questions.csv` に作る。
+取り込み用CSV（`id,text,answer,aliases,retryAliases,collection,majorCategory,minorCategory,reading,readingHints,category,source,note`）を `questions.csv` に作る。
 - `id`：`<テーマの英字略>-<YYYYMMDD>-<3桁>`。`collection`：ユーザー指定がなければ「<テーマ><問題数>問（<YYYY年M月>作成）」。
 - `aliases`：作問ガイドの基準で表記ゆれ（「の」の有無、中黒、旧字、英字表記など）を漏らさず入れる。
+- `readingHints`：音声が読み誤りやすい語だけ `語=読み` を `|` 区切りで書く（作問ガイド「読み指定」）。誤読の恐れが具体的にある語（英単語、馴染みの薄い固有名詞、読みの割れる語、専門用語の特殊な読み）だけに書きながら付け、一般語や文全体のかなには付けない。
 - `source`：確認に使ったURL。`note`：短い解説と「出典確認日: YYYY-MM-DD」。
 
 ## 6. リンタと事実確認
-1. `npm run lint:questions -- <questions.csv>` で出荷停止を0件にする。警告は読んで直すか、正当な理由を `<CSV名>.lint-allow.json` に書く。
+1. `npm run lint:questions -- <questions.csv>` で出荷停止を0件にする。警告は読んで直すか、正当な理由を `questions.lint-allow.json` に書く。「読み」の警告は読み指定を足すか、既定の読みで正しいことを理由に除外する。
 2. 作問とは別のパスとして、1問ずつ `facts` の本文と照らして固有名詞の帰属・年号・記録・「初」「唯一」などを確認する（指示書§11段5）。確認できない事実は差し替えるか「〜とされる」にする。直したら再度リンタを通す。
 
 ## 7. 渡し方

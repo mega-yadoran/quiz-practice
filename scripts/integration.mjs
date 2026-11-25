@@ -40,6 +40,22 @@ try {
   assert.equal((await request('/questions')).total, 3);
   assert.equal((await request('/questions/test-0')).id, 'test-0');
   assert.equal((await fetch(base + '/api/questions/missing')).status, 404);
+  // Reading hints: saved with the column, kept when a later import omits it, cleared by an explicit empty value.
+  await request('/import', 'POST', [{ ...questions[0], readingHints: '表=ひょう' }]);
+  assert.equal((await request('/questions/test-0')).readingHints, '表=ひょう');
+  await request('/import', 'POST', [questions[0]]);
+  assert.equal((await request('/questions/test-0')).readingHints, '表=ひょう', '列のない取り込みでは読み指定を残す');
+  await request('/import', 'POST', [{ ...questions[0], readingHints: '' }]);
+  assert.equal((await request('/questions/test-0')).readingHints, '');
+  assert.equal((await fetch(base + '/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify([{ ...questions[0], readingHints: '表=hyou' }]) })).status, 400);
+  await request('/speech/dictionary', 'PUT', { term: 'Babbage', reading: 'バベッジ' });
+  await request('/speech/dictionary', 'PUT', { term: 'Babbage', reading: 'ばべっじ' });
+  assert.deepEqual((await request('/speech/dictionary')).entries, [{ term: 'Babbage', reading: 'ばべっじ' }]);
+  assert.deepEqual((await request('/speech/config')).dictionary, [{ term: 'Babbage', reading: 'ばべっじ' }]);
+  assert.equal((await fetch(base + '/api/speech/dictionary', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ term: '表', reading: 'hyou' }) })).status, 400);
+  await request('/speech/dictionary', 'DELETE', { term: 'Babbage' });
+  assert.deepEqual((await request('/speech/dictionary')).entries, []);
+  await request('/import', 'POST', [{ ...questions[0], readingHints: '表=ひょう' }]);
   for (const path of ['/practice', '/questions/new', '/questions/test-0/edit', '/questions/import', '/questions/collections', '/favorites', '/history?page=2', '/settings']) {
     const response = await fetch(base + path, { headers: { Accept: 'text/html', 'Sec-Fetch-Mode': 'navigate' } });
     assert.equal(response.status, 200, path);
@@ -55,6 +71,7 @@ try {
     const states = await Promise.all(Array.from({ length: 5 }, () => request('/practice/next', 'POST', {})));
     assert.equal(new Set(states.map(s => s.attempt.id)).size, 1, '同時操作で複数出題しない');
     current = states[0];
+    assert.equal(current.attempt.readingHints, current.attempt.questionId === 'test-0' ? '表=ひょう' : '', '出題時点の読み指定を保存する');
     assert.equal(current.attempt.answer, undefined, '未回答時は正解を返さない');
     assert.ok(!seen.has(current.attempt.questionId), '一巡内で同じ問題を出さない');
     seen.add(current.attempt.questionId);
@@ -150,6 +167,7 @@ try {
   for (const key of ['answered', 'correct', 'skipped', 'today']) assert.equal(afterDelete[key], beforeDelete[key], key);
   const backup = await request('/export');
   assert.equal(backup.version, 3);
+  assert.deepEqual(backup.speechDictionary, []);
   assert.equal(backup.deletedQuestions.length, members.length);
   for (const member of members) assert.equal((await fetch(base + '/api/questions/' + encodeURIComponent(member.id))).status, 404, 'deleted question cannot be opened for editing');
   assert.equal(backup.favorites.some(f => members.some(q => q.id === f.question_id)), false);
