@@ -52,7 +52,7 @@ description: 「〇〇に関連するジャンルからN問作って」のよう
 取り込み用CSV（`id,text,answer,aliases,retryAliases,collection,majorCategory,minorCategory,reading,readingHints,category,source,note`）を `questions.csv` に作る。
 - `id`：`<テーマの英字略>-<YYYYMMDD>-<3桁>`。`collection`：ユーザー指定がなければ「<テーマ><問題数>問（<YYYY年M月>作成）」。
 - `aliases`：作問ガイドの基準で表記ゆれ（「の」の有無、中黒、旧字、英字表記など）を漏らさず入れる。
-- `readingHints`：音声が読み誤りやすい語だけ `語=読み` を `|` 区切りで書く（作問ガイド「読み指定」）。誤読の恐れが具体的にある語（英単語、馴染みの薄い固有名詞、読みの割れる語、専門用語の特殊な読み）だけに書きながら付け、一般語や文全体のかなには付けない。
+- `readingHints`：Googleが読み誤る恐れのある語をすべて `語=読み` の `|` 区切りで書く（作問ガイド「読み指定」の基準：漢字を含む人名・固有名詞、英字、数字・記号入りの名称、読みの割れる語など）。読みを確かめられない語は入れず、要確認として報告する。
 - `source`：確認に使ったURL。`note`：短い解説と「出典確認日: YYYY-MM-DD」。
 
 ## 6. リンタと事実確認
