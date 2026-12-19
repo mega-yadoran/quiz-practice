@@ -71,8 +71,8 @@ function App() {
         {!((page === 'practice' || page === 'review') && route.params.get('play') === '1') && <header className="page-heading"><h1>{current.label}</h1></header>}
 
         {page === 'not-found' && <Empty title="ページが見つかりません"><Link className="button primary" href="/practice">問題集を解く</Link></Empty>}
-        {page === 'practice' && <PracticeEntry settings={settings} stats={stats} refresh={refresh} onQuestions={() => navigate('questions')} />}
-        {page === 'review' && <ReviewEntry settings={settings} stats={stats} refresh={refresh} onQuestions={() => navigate('questions')} />}
+        {page === 'practice' && <PracticeEntry settings={settings} refresh={refresh} onQuestions={() => navigate('questions')} />}
+        {page === 'review' && <ReviewEntry settings={settings} refresh={refresh} onQuestions={() => navigate('questions')} />}
         {(page === 'questions' || page === 'favorites') && <Library key={page} favoriteOnly={page === 'favorites'} refresh={refresh} />}
         {page === 'history' && <History stats={stats} />}
         {page === 'settings' && <Preferences settings={settings} onSave={s => { setSettings(s); refresh(); }} />}
@@ -83,7 +83,16 @@ function App() {
   </div>;
 }
 
-type PracticeProps = { settings: Settings; stats: Stats | null; refresh: () => void; onQuestions: () => void };
+// Silent mode (no question audio, typed-out text) is a per-device choice kept in the browser.
+const SILENT_KEY = 'q-practice:silent-mode';
+const loadSilent = () => { try { return localStorage.getItem(SILENT_KEY) === '1'; } catch { return false; } };
+const saveSilent = (on: boolean) => { try { if (on) localStorage.setItem(SILENT_KEY, '1'); else localStorage.removeItem(SILENT_KEY); } catch { /* storage unavailable: keep for this screen only */ } };
+const TYPE_INTERVAL_MS = 150;
+function SilentToggle({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
+  return <label className="toggle-label silent-toggle"><div><strong>サイレントモード</strong><p>問読み音声なし・問題文を1文字ずつ表示</p></div><input type="checkbox" role="switch" checked={checked} onChange={e => { saveSilent(e.target.checked); onChange(e.target.checked); }} /></label>;
+}
+
+type PracticeProps = { settings: Settings; refresh: () => void; onQuestions: () => void };
 function PracticeEntry(props: PracticeProps) {
   const route = useRoute();
   const playing = route.params.get('play') === '1';
@@ -91,13 +100,15 @@ function PracticeEntry(props: PracticeProps) {
   const favoriteOnly = route.params.get('favorite') === '1';
   const [options, setOptions] = useState<PracticeOptions | null>(null);
   const [choosing, setChoosing] = useState(false);
+  const [silent, setSilent] = useState(loadSilent);
   const [error, setError] = useState('');
   const load = () => { setError(''); void api<PracticeOptions>('/practice/options').then(setOptions).catch(e => setError((e as Error).message)); };
-  useEffect(() => { if (!playing) { setOptions(null); setChoosing(false); load(); } }, [playing]);
+  useEffect(() => { if (!playing) { setOptions(null); setChoosing(false); setSilent(loadSilent()); load(); } }, [playing]);
   const href = (name: string | null, favorites = false) => '/practice?play=1' + (favorites ? '&favorite=1' : '') + (name === null ? '' : '&collection=' + encodeURIComponent(name));
   if (playing) return <Practice key={JSON.stringify([collection, favoriteOnly])} {...props} collection={collection} favoriteOnly={favoriteOnly} />;
   return <section className="card practice-picker" aria-label="出題する問題集">
     <h2>出題する問題集</h2>
+    <SilentToggle checked={silent} onChange={setSilent} />
     {error && <ErrorBox error={error} retry={load} />}
 
 
@@ -155,8 +166,11 @@ function ReviewEntry(props: PracticeProps) {
     </>}
   </section>;
 }
-function Practice({ settings, stats, refresh, onQuestions, collection, favoriteOnly, mode = 'practice' }: PracticeProps & { collection: string | null; favoriteOnly: boolean; mode?: 'practice' | 'review' }) {
+function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mode = 'practice' }: PracticeProps & { collection: string | null; favoriteOnly: boolean; mode?: 'practice' | 'review' }) {
   const reviewMode = mode === 'review';
+  const [silent, setSilent] = useState(() => !reviewMode && loadSilent());
+  const [typed, setTyped] = useState(0);
+  const typer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const [state, setState] = useState<PracticeState | null>(null);
   const [stage, setStage] = useState<'ready' | 'reading' | 'answering'>('ready');
   const [answer, setAnswer] = useState('');
@@ -181,7 +195,7 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
   const utterance = useRef<SpeechSynthesisUtterance | null>(null);
   const token = useRef(0);
   const cancel = useCallback(() => {
-    token.current++; clearTimeout(watchdog.current); clearTimeout(stopDelay.current); stopDelay.current = undefined; introCleanup.current?.(); introCleanup.current = undefined; window.speechSynthesis?.cancel(); utterance.current = null;
+    token.current++; clearInterval(typer.current); typer.current = undefined; clearTimeout(watchdog.current); clearTimeout(stopDelay.current); stopDelay.current = undefined; introCleanup.current?.(); introCleanup.current = undefined; window.speechSynthesis?.cancel(); utterance.current = null;
     pendingSpeech.current?.abort(); pendingSpeech.current = null;
     if (audio.current) { audio.current.pause(); audio.current.currentTime = 0; }
   }, []);
@@ -214,6 +228,14 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
     if (!state?.attempt || preparing) return;
     const attempt = state.attempt;
     setSpeechError(''); cancel();
+    if (silent) {
+      // Show the question one character at a time instead of reading it aloud.
+      const length = Array.from(attempt.text).length;
+      let shown = 0;
+      setTyped(0); setStage('reading');
+      typer.current = setInterval(() => { shown++; setTyped(shown); if (shown >= length) { clearInterval(typer.current); typer.current = undefined; } }, TYPE_INTERVAL_MS / settings.rate);
+      return;
+    }
     if (!speechConfig) { setSpeechError('音声設定を取得できません。ページを再読み込みしてください。'); return; }
     if (speechConfig.provider === 'google' && (preparedId !== state.attempt.id || !audio.current)) { setStage('ready'); autoPlay.current = true; void prepareSpeech(); return; }
     const sequence = token.current;
@@ -277,16 +299,18 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
     } finally { clearTimeout(timeout); if (generation === token.current) { setPreparing(false); pendingSpeech.current = null; } }
   };
   useEffect(() => {
-    if (!state?.attempt || state.attempt.answered || speechConfig?.provider !== 'google') return;
+    if (silent || !state?.attempt || state.attempt.answered || speechConfig?.provider !== 'google') return;
     void prepareSpeech();
     return () => { cancel(); releaseAudio(); };
-  }, [state?.attempt?.id, state?.attempt?.answered, speechConfig?.provider, speechConfig?.voice]);
+  }, [state?.attempt?.id, state?.attempt?.answered, speechConfig?.provider, speechConfig?.voice, silent]);
   useEffect(() => {
-    if (!state?.attempt || state.attempt.answered || !speechConfig || !autoPlay.current || preparing) return;
+    if (!state?.attempt || state.attempt.answered || !autoPlay.current) return;
+    if (silent) { autoPlay.current = false; start(); return; }
+    if (!speechConfig || preparing) return;
     if (speechConfig.provider === 'google' && preparedId !== state.attempt.id) return;
     autoPlay.current = false;
     start();
-  }, [state?.attempt?.id, state?.attempt?.answered, speechConfig, preparedId, preparing]);
+  }, [state?.attempt?.id, state?.attempt?.answered, speechConfig, preparedId, preparing, silent]);
   const playCorrectSound = () => {
     cancel(); releaseAudio(); setCorrectSoundError(false);
     const generation = token.current;
@@ -316,12 +340,15 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
     });
   };
   const stop = () => {
-    pushAudio.current ??= new Audio('/audio/push.mp3');
-    pushAudio.current.currentTime = 0; pushAudio.current.playbackRate = 1;
-    void pushAudio.current.play().catch(() => {});
     autoPlay.current = false;
     clearTimeout(stopDelay.current);
-    stopDelay.current = setTimeout(() => { stopDelay.current = undefined; cancel(); }, 300);
+    if (silent) cancel();
+    else {
+      pushAudio.current ??= new Audio('/audio/push.mp3');
+      pushAudio.current.currentTime = 0; pushAudio.current.playbackRate = 1;
+      void pushAudio.current.play().catch(() => {});
+      stopDelay.current = setTimeout(() => { stopDelay.current = undefined; cancel(); }, 300);
+    }
     setStage('answering'); setTimeout(() => input.current?.focus(), 0);
   };
   const a = state?.attempt;
@@ -330,13 +357,13 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
   const rate = (rating: ReviewRating) => void run(async () => { setState(await api<ReviewState>('/review/rate', { method: 'POST', body: { attemptId: a!.id, rating } })); refresh(); });
   const progress = state ? Math.max(0, state.seen - (a && !a.answered ? 1 : 0)) : 0;
   const receiveResult = (result: PracticeState) => {
-    pendingCorrect.current = isNewCorrectResult(a, result.attempt) ? result.attempt!.id : '';
+    pendingCorrect.current = !silent && isNewCorrectResult(a, result.attempt) ? result.attempt!.id : '';
     setState(result);
   };
   const submit = async (skip = false) => run(async () => { unlockAudio(); const result = await api<PracticeState>(`/attempts/${a!.id}/answer`, { method: 'POST', body: { answer, skip } }); receiveResult(result);
     if (result.attempt?.retryRequested) {
       setAnswer(''); setStage('answering');
-      if (window.speechSynthesis) { const prompt = new SpeechSynthesisUtterance('もう一回'); prompt.lang = 'ja-JP'; utterance.current = prompt; window.speechSynthesis.speak(prompt); }
+      if (!silent && window.speechSynthesis) { const prompt = new SpeechSynthesisUtterance('もう一回'); prompt.lang = 'ja-JP'; utterance.current = prompt; window.speechSynthesis.speak(prompt); }
       setTimeout(() => input.current?.focus(), 0);
     }
     refresh(); });
@@ -364,31 +391,33 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
               <button className={`button secondary ${a.favorite ? 'is-favorite' : ''}`} disabled={busy} onClick={() => void run(async () => { await api(`/favorites/${a.questionId}`, { method: 'PUT', body: a.favorite ? { favorite: false } : { favorite: true, attemptId: a.id } }); setState({ ...state, attempt: { ...a, favorite: !a.favorite } }); refresh(); })}><Icon name="star" fill={a.favorite} />{a.favorite ? 'お気に入り済み' : 'お気に入りに追加'}</button>
             </div>
           </div> : <>
-            {(settings.showQuestion || showText || speechError === 'text') && <p className="visible-question practice-question">{a.text}</p>}
-            {!settings.showQuestion && !showText && speechError !== 'text' && <button className="button secondary question-text-toggle" onClick={() => setShowText(true)}>問題文を表示する</button>}
-            {speechError && speechError !== 'text' && <p className="notice" role="status">{speechError}</p>}
-            {stage === 'ready' && <>
+            {silent && stage !== 'answering' ? <p className="visible-question practice-question typing-question">{Array.from(a.text).slice(0, typed).join('')}{typed < Array.from(a.text).length && <span className="typing-caret" aria-hidden="true" />}</p>
+              : settings.showQuestion || showText || speechError === 'text' ? <p className="visible-question practice-question">{a.text}</p>
+              : <button className="button secondary question-text-toggle" onClick={() => setShowText(true)}>問題文を表示する</button>}
+            {!silent && speechError && speechError !== 'text' && <p className="notice" role="status">{speechError}</p>}
+            {silent && stage === 'ready' && !autoPlay.current && <button className="button primary start-button" disabled={busy} onClick={start}><Icon name="play" size={22} />問題文を表示</button>}
+            {!silent && stage === 'ready' && <>
               {preparing && <p className="audio-loading" role="status"><span className="spinner" />音声を読み込んでいます…</p>}
               {speechError && !preparing && <button className="button primary start-button" disabled={busy || !speechConfig} onClick={speechConfig?.provider === 'google' && preparedId !== a.id ? () => { autoPlay.current = true; void prepareSpeech(); } : start}><Icon name="play" size={22} />{speechConfig?.provider === 'google' && preparedId !== a.id ? '音声の準備を再試行' : '音声を再生'}</button>}
               <button className="text-button text-mode" onClick={() => { autoPlay.current = false; cancel(); setPreparing(false); setSpeechError('text'); setStage('answering'); setTimeout(() => input.current?.focus(), 0); }}>文字を見て回答する</button>
             </>}
 
             {a.retryRequested && <p className="notice" role="status">もう一回</p>}
-            {stage === 'answering' && <form className="answer-form" onSubmit={e => { e.preventDefault(); void submit(); }}><label htmlFor="answer">あなたの答え</label><div className="answer-input-row"><input ref={input} id="answer" value={answer} onChange={e => setAnswer(e.target.value)} placeholder="答えを入力" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={500} enterKeyHint="done" disabled={busy} /><button className="button primary" type="submit" disabled={busy || !answer.trim()}>判定する<Icon name="arrow" size={18} /></button></div><div className="answer-options"><button className="button secondary" type="button" disabled={busy || preparing} onClick={start}><Icon name="volume" size={20} />もう一度聴く</button><button className="button secondary" type="button" disabled={busy} onClick={() => void submit(true)}>わからない・正解を見る</button></div></form>}
+            {stage === 'answering' && <form className="answer-form" onSubmit={e => { e.preventDefault(); void submit(); }}><label htmlFor="answer">あなたの答え</label><div className="answer-input-row"><input ref={input} id="answer" value={answer} onChange={e => setAnswer(e.target.value)} placeholder="答えを入力" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={500} enterKeyHint="done" disabled={busy} /><button className="button primary" type="submit" disabled={busy || !answer.trim()}>判定する<Icon name="arrow" size={18} /></button></div><div className="answer-options">{!silent && <button className="button secondary" type="button" disabled={busy || preparing} onClick={start}><Icon name="volume" size={20} />もう一度聴く</button>}<button className="button secondary" type="button" disabled={busy} onClick={() => void submit(true)}>わからない・正解を見る</button></div></form>}
           </>}
-          <div className="question-meta"><span>QUESTION {a.hidden ? '—' : String(reviewMode ? state.seen + (answered ? 0 : 1) : state.seen).padStart(2, '0')}</span><span>{[answered ? practiceLabel(a.collection) : '', [a.majorCategory, a.minorCategory].filter(Boolean).join(' / ') || a.category].filter(Boolean).join(' / ')}</span></div>
+          <div className="question-meta"><span>QUESTION {a.hidden ? '—' : String(reviewMode ? state.seen + (answered ? 0 : 1) : state.seen).padStart(2, '0')}</span>{answered && <span>{[practiceLabel(a.collection), [a.majorCategory, a.minorCategory].filter(Boolean).join(' / ') || a.category].filter(Boolean).join(' / ')}</span>}</div>
           {review ? <div className="round-progress"><div><span>今日の残り</span><strong>{state.total}<span> 問（再出題 {review.counts.learning}・復習 {review.counts.review}・新規 {review.counts.new}）</span></strong></div><progress value={review.doneToday} max={review.doneToday + state.total || 1} aria-label="今日の復習の進み具合" /></div>
             : <div className="round-progress"><div><span>今回の進み具合</span><strong>{progress}<span> / {state.total} 問</span></strong></div><progress value={progress} max={state.total || 1} aria-label="今回の進み具合" /></div>}
         </>}
         <div className="practice-footer">
           <span className="pill">{reviewMode ? '復習' : state?.round ? `${state.round}巡目` : '準備中'}</span>
           <Link className="text-button picker-back" href={reviewMode ? '/review' : favoriteOnly ? "/favorites" : "/practice"}>← {reviewMode ? '復習のトップへ' : favoriteOnly ? "お気に入りへ戻る" : "問題集を選び直す"}</Link>
+          {!reviewMode && answered && <SilentToggle checked={silent} onChange={setSilent} />}
         </div>
         {error && <ErrorBox error={error} retry={() => void load()} />}
       </section>
 
     </div>
-    <div className="stats-grid practice-stats"><Stat label="登録している問題" value={stats?.total} unit="問" icon="book" /><Stat label="今日の解答" value={stats?.today} unit="問" icon="headphones" /><Stat label="これまでの正解率" value={stats ? stats.answered ? Math.round(stats.correct / stats.answered * 100) : 0 : undefined} unit="%" icon="check" /></div>
     {!answered && stage === 'reading' && <div className="buzzer-area"><button className="buzzer-button" onClick={stop} aria-label="解答する：読み上げを停止"><span className="buzzer-cap" aria-hidden="true" /></button></div>}
   </div>;
 }
