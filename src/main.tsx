@@ -83,13 +83,11 @@ function App() {
   </div>;
 }
 
-// Silent mode (no question audio, typed-out text) is a per-device choice kept in the browser.
-const SILENT_KEY = 'q-practice:silent-mode';
-const loadSilent = () => { try { return localStorage.getItem(SILENT_KEY) === '1'; } catch { return false; } };
-const saveSilent = (on: boolean) => { try { if (on) localStorage.setItem(SILENT_KEY, '1'); else localStorage.removeItem(SILENT_KEY); } catch { /* storage unavailable: keep for this screen only */ } };
+// Silent mode (no question audio, typed-out text) is chosen each time a session starts and kept in the URL
+// (?silent=1) while it runs. Reading aloud is the default.
 const TYPE_INTERVAL_MS = 150;
 function SilentToggle({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
-  return <label className="toggle-label silent-toggle"><div><strong>サイレントモード</strong><p>問読み音声なし・問題文を1文字ずつ表示</p></div><input type="checkbox" role="switch" checked={checked} onChange={e => { saveSilent(e.target.checked); onChange(e.target.checked); }} /></label>;
+  return <label className="toggle-label silent-toggle"><div><strong>サイレントモード</strong><p>問読み音声なし・問題文を1文字ずつ表示</p></div><input type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} /></label>;
 }
 
 type PracticeProps = { settings: Settings; refresh: () => void; onQuestions: () => void };
@@ -100,12 +98,12 @@ function PracticeEntry(props: PracticeProps) {
   const favoriteOnly = route.params.get('favorite') === '1';
   const [options, setOptions] = useState<PracticeOptions | null>(null);
   const [choosing, setChoosing] = useState(false);
-  const [silent, setSilent] = useState(loadSilent);
+  const [silent, setSilent] = useState(false);
   const [error, setError] = useState('');
   const load = () => { setError(''); void api<PracticeOptions>('/practice/options').then(setOptions).catch(e => setError((e as Error).message)); };
-  useEffect(() => { if (!playing) { setOptions(null); setChoosing(false); setSilent(loadSilent()); load(); } }, [playing]);
-  const href = (name: string | null, favorites = false) => '/practice?play=1' + (favorites ? '&favorite=1' : '') + (name === null ? '' : '&collection=' + encodeURIComponent(name));
-  if (playing) return <Practice key={JSON.stringify([collection, favoriteOnly])} {...props} collection={collection} favoriteOnly={favoriteOnly} />;
+  useEffect(() => { if (!playing) { setOptions(null); setChoosing(false); setSilent(false); load(); } }, [playing]);
+  const href = (name: string | null, favorites = false) => '/practice?play=1' + (favorites ? '&favorite=1' : '') + (name === null ? '' : '&collection=' + encodeURIComponent(name)) + (silent ? '&silent=1' : '');
+  if (playing) return <Practice key={JSON.stringify([collection, favoriteOnly])} {...props} collection={collection} favoriteOnly={favoriteOnly} silent={route.params.get('silent') === '1'} />;
   return <section className="card practice-picker" aria-label="出題する問題集">
     <h2>出題する問題集</h2>
     <SilentToggle checked={silent} onChange={setSilent} />
@@ -146,19 +144,21 @@ function ReviewEntry(props: PracticeProps) {
   const route = useRoute();
   const playing = route.params.get('play') === '1';
   const [state, setState] = useState<ReviewState | null>(null);
+  const [silent, setSilent] = useState(false);
   const [error, setError] = useState('');
   const load = () => { setError(''); void api<ReviewState>('/review').then(setState).catch(e => setError((e as Error).message)); };
-  useEffect(() => { if (!playing) { setState(null); load(); } }, [playing]);
-  if (playing) return <Practice key="review" {...props} collection={null} favoriteOnly={false} mode="review" />;
+  useEffect(() => { if (!playing) { setState(null); setSilent(false); load(); } }, [playing]);
+  if (playing) return <Practice key="review" {...props} collection={null} favoriteOnly={false} mode="review" silent={route.params.get('silent') === '1'} />;
   const info = state?.review;
   const remaining = info ? info.counts.learning + info.counts.review + info.counts.new : 0;
   const pending = Boolean(state?.attempt && !state.attempt.answered);
   return <section className="card practice-picker review-entry" aria-label="今日の復習">
     <h2>今日の復習</h2>
+    <SilentToggle checked={silent} onChange={setSilent} />
     {error && <ErrorBox error={error} retry={load} />}
     {!state || !info ? !error && <Loading /> : <>
       <div className="review-counts"><div><span>再出題</span><strong>{info.counts.learning}</strong></div><div><span>復習</span><strong>{info.counts.review}</strong></div><div><span>新規</span><strong>{info.counts.new}</strong></div></div>
-      {remaining || pending ? <Link className="button primary wide review-start" href="/review?play=1"><span>{pending ? '続きから復習する' : '復習を始める'}</span><Icon name="arrow" /></Link>
+      {remaining || pending ? <Link className="button primary wide review-start" href={'/review?play=1' + (silent ? '&silent=1' : '')}><span>{pending ? '続きから復習する' : '復習を始める'}</span><Icon name="arrow" /></Link>
         : <p className="review-status" role="status">{info.cards ? '今日の復習は完了しました' : '復習する問題がありません'}</p>}
       {info.nextDue && <ReviewWait due={info.nextDue} />}
       <p className="review-done">今日の復習済み {info.doneToday} 問</p>
@@ -166,9 +166,9 @@ function ReviewEntry(props: PracticeProps) {
     </>}
   </section>;
 }
-function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mode = 'practice' }: PracticeProps & { collection: string | null; favoriteOnly: boolean; mode?: 'practice' | 'review' }) {
+function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mode = 'practice', silent }: PracticeProps & { collection: string | null; favoriteOnly: boolean; mode?: 'practice' | 'review'; silent: boolean }) {
   const reviewMode = mode === 'review';
-  const [silent, setSilent] = useState(() => !reviewMode && loadSilent());
+  const setSilent = (on: boolean) => updateQuery({ silent: on ? '1' : null }, true);
   const [typed, setTyped] = useState(0);
   const typer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const [state, setState] = useState<PracticeState | null>(null);
@@ -412,7 +412,7 @@ function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mo
         <div className="practice-footer">
           <span className="pill">{reviewMode ? '復習' : state?.round ? `${state.round}巡目` : '準備中'}</span>
           <Link className="text-button picker-back" href={reviewMode ? '/review' : favoriteOnly ? "/favorites" : "/practice"}>← {reviewMode ? '復習のトップへ' : favoriteOnly ? "お気に入りへ戻る" : "問題集を選び直す"}</Link>
-          {!reviewMode && answered && <SilentToggle checked={silent} onChange={setSilent} />}
+          {answered && <SilentToggle checked={silent} onChange={setSilent} />}
         </div>
         {error && <ErrorBox error={error} retry={() => void load()} />}
       </section>
