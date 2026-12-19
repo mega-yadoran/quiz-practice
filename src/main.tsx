@@ -85,7 +85,7 @@ function App() {
 
 // Silent mode (no question audio, typed-out text) is chosen each time a session starts and kept in the URL
 // (?silent=1) while it runs. Reading aloud is the default.
-const TYPE_INTERVAL_MS = 150;
+const TYPE_INTERVAL_MS = 100;
 function SilentToggle({ checked, onChange }: { checked: boolean; onChange: (on: boolean) => void }) {
   return <label className="toggle-label silent-toggle"><div><strong>サイレントモード</strong><p>問読み音声なし・問題文を1文字ずつ表示</p></div><input type="checkbox" role="switch" checked={checked} onChange={e => onChange(e.target.checked)} /></label>;
 }
