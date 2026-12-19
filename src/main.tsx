@@ -12,7 +12,7 @@ import { Link, useRoute, navigate as go, closeRoute, updateQuery, listPage, type
 import './style.css';
 
 const pages: { id: Page; label: string; icon: string; en: string }[] = [
-  { id: 'practice', label: '練習する', icon: 'headphones', en: 'PRACTICE' },
+  { id: 'practice', label: '問題集を解く', icon: 'headphones', en: 'PRACTICE' },
   { id: 'questions', label: '問題を管理', icon: 'book', en: 'QUESTION LIBRARY' },
   { id: 'favorites', label: 'お気に入り', icon: 'star', en: 'FAVORITES' },
   { id: 'history', label: '学習の記録', icon: 'history', en: 'YOUR PROGRESS' },
@@ -66,7 +66,7 @@ function App() {
       <div className="content">
         {!(page === 'practice' && route.params.get('play') === '1') && <header className="page-heading"><h1>{current.label}</h1></header>}
 
-        {page === 'not-found' && <Empty title="ページが見つかりません"><Link className="button primary" href="/practice">練習する</Link></Empty>}
+        {page === 'not-found' && <Empty title="ページが見つかりません"><Link className="button primary" href="/practice">問題集を解く</Link></Empty>}
         {page === 'practice' && <PracticeEntry settings={settings} stats={stats} refresh={refresh} onQuestions={() => navigate('questions')} />}
         {(page === 'questions' || page === 'favorites') && <Library key={page} favoriteOnly={page === 'favorites'} refresh={refresh} />}
         {page === 'history' && <History stats={stats} />}
@@ -74,7 +74,7 @@ function App() {
         {error && <ErrorBox error={error} retry={() => void load()} />}
       </div>
     </main>
-    <nav className="mobile-nav" aria-label="モバイルナビゲーション">{pages.map(p => <Link href={'/' + p.id} key={p.id} className={page === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}><Icon name={p.icon} size={21} /><span>{p.id === 'questions' ? '問題' : p.id === 'history' ? '記録' : p.id === 'practice' ? '練習' : p.label}</span></Link>)}</nav>
+    <nav className="mobile-nav" aria-label="モバイルナビゲーション">{pages.map(p => <Link href={'/' + p.id} key={p.id} className={page === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}><Icon name={p.icon} size={21} /><span>{p.id === 'questions' ? '問題' : p.id === 'history' ? '記録' : p.id === 'practice' ? '解く' : p.label}</span></Link>)}</nav>
   </div>;
 }
 
