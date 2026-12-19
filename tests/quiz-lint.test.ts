@@ -21,6 +21,7 @@ describe('作問リンタ', () => {
   });
 
   it('字数は読み上げ用文章を優先し、伏せ字の前置きと丸括弧の中身を除いて数える', () => {
+    expect(spokenLength({ text: '〇〇には答えが入ります。瘤（こぶ）あいう', reading: '' })).toEqual({ field: 'text', length: 4 });
     expect(spokenLength({ text: '___には答えが入ります。瘤（こぶ）あいう', reading: '' })).toEqual({ field: 'text', length: 4 });
     expect(spokenLength({ text: '短い', reading: 'ほにゃららには答えが入ります。読み上げ（よみ）' })).toEqual({ field: 'reading', length: 4 });
     expect(rules(q('短すぎる問題は何でしょう？'))).toContain('length:error:text');
@@ -40,7 +41,7 @@ describe('作問リンタ', () => {
     expect(answerLeaks('マーストリヒトで調印された条約は何でしょう？', treaty)).toEqual(['マーストリヒト']);
     expect(answerLeaks('奴隷制の廃止をうたった宣言は何でしょう？', { answer: '奴隷解放宣言', aliases: [] })).toEqual(['奴隷']);
     expect(answerLeaks('ひとが海辺で見つける生き物は何でしょう？', { answer: 'ひとで', aliases: ['ヒトデ'] })).toEqual([]);
-    expect(answerLeaks('___には答えが入ります。世界___サミットが開かれる活動は何でしょう？', { answer: 'コスプレ', aliases: [] })).toEqual([]);
+    expect(answerLeaks('〇〇には答えが入ります。世界〇〇サミットが開かれる活動は何でしょう？', { answer: 'コスプレ', aliases: [] })).toEqual([]);
     expect(answerLeaks('CNNとも略される手法は何でしょう？', { answer: 'cnn', aliases: [] })).toEqual(['cnn']);
   });
 
@@ -80,5 +81,11 @@ describe('読みの候補', () => {
     expect(readingCandidates({ text: '表を作ったBabbageはCPUを使ったでしょう？' }, tokenizer)).toEqual(['Babbage', '表']);
     expect(readingCandidates({ text: '表を作ったBabbageはCPUを使ったでしょう？', readingHints: '表=ひょう|Babbage=バベッジ' }, tokenizer)).toEqual([]);
     expect(readingCandidates({ text: 'Babbageの表', reading: 'バベッジのひょう' }, tokenizer)).toEqual([]);
+  });
+
+  it('伏せ字の〇〇は読み指定「〇〇=まるまる」がなければ挙げる', () => {
+    const text = '〇〇には答えが入ります。世界〇〇サミットが開かれる活動は何でしょう？';
+    expect(readingCandidates({ text }, tokenizer)).toContain('〇〇');
+    expect(readingCandidates({ text, readingHints: '〇〇=まるまる' }, tokenizer)).toEqual([]);
   });
 });

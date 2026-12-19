@@ -19,7 +19,8 @@ export const ruleNames: Record<RuleId, string> = {
 };
 export const lengthRange = { min: 40, max: 75 } as const;
 
-const blankPrefixes = ['___には答えが入ります。', 'ほにゃららには答えが入ります。'];
+// 伏せ字は「〇〇」（読み指定 〇〇=まるまる）。「___」「ほにゃらら」は2026-12-20より前の旧形式。
+const blankPrefixes = ['〇〇には答えが入ります。', 'まるまるには答えが入ります。', '___には答えが入ります。', 'ほにゃららには答えが入ります。'];
 // 答えの一部であっても識別に効かない一般カテゴリ語（指示書X-1の注）。答えがこれだけの場合は対象外にしない。
 const genericWords = [
   '共和国', '症候群', '方程式', 'アルゴリズム', 'データベース', 'アニメーション', 'システム', 'ネットワーク', 'プロトコル', 'バージョン',
@@ -165,6 +166,7 @@ export function readingCandidates(q: Pick<LintQuestion, 'text' | 'reading' | 're
   const parts = speechParts(q.reading?.trim() ? q.reading : q.text, parseReadingHints(q.readingHints ?? '').hints);
   const found = new Set<string>();
   for (const part of parts.filter(p => !p.reading)) {
+    if (part.text.includes('〇〇')) found.add('〇〇');
     for (const m of part.text.matchAll(/[A-Za-z][A-Za-z'’.-]*[A-Za-z]/g)) if (/[a-z]/.test(m[0])) found.add(m[0]);
     for (const t of tokenizer.tokenize(part.text)) {
       if (!/\p{Script=Han}/u.test(t.surface_form)) continue;
