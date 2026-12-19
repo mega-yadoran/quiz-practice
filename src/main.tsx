@@ -7,7 +7,7 @@ import type { PracticeState, Question, QuestionRow, Settings, Stats } from '../s
 import { parseReadingHints, plainSpeech, speechParts, type ReadingHint, type SpeechConfig } from '../shared/speech';
 import type { CollectionSummary } from '../shared/collections';
 import { practiceLabel, type PracticeOptions } from '../shared/practice';
-import { intervalLabel, ratingLabel, type ReviewRating, type ReviewState } from '../shared/review';
+import { countdownLabel, intervalLabel, ratingLabel, type ReviewRating, type ReviewState } from '../shared/review';
 import { announceQuestion, isNewCorrectResult, playCorrectAnswer } from './speech';
 import { Link, useRoute, navigate as go, closeRoute, updateQuery, listPage, type Page } from './router';
 import './style.css';
@@ -128,8 +128,8 @@ function ReviewWait({ due, onDue }: { due: string; onDue?: () => void }) {
     lastCheck.current = now;
     onDue();
   }, [now, target]);
-  const minutes = Math.ceil((target - now) / 60_000);
-  return <p className="review-wait">次の再出題：{timeLabel(due)}<strong>{minutes > 0 ? `あと${minutes}分` : onDue ? 'まもなく出題します' : '出題できます'}</strong></p>;
+  const left = countdownLabel(target - now);
+  return <p className="review-wait">次の再出題：{timeLabel(due)}<strong>{left ? `あと ${left}` : onDue ? 'まもなく出題します' : '出題できます'}</strong></p>;
 }
 function ReviewEntry(props: PracticeProps) {
   const route = useRoute();

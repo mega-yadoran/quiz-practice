@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { normalizeAnswer, isCorrect, judgeAnswer, questionSchema } from '../shared/model';
 import { parseQuestionsCsv, parseCriteria, questionsCsv, sampleQuestions } from '../shared/csv';
 import app, { type Bindings } from '../worker';
-import { allowedRatings, automaticRating, intervalLabel, reviewDay } from '../shared/review';
+import { allowedRatings, automaticRating, countdownLabel, intervalLabel, reviewDay } from '../shared/review';
 import { previewReview, scheduleReview } from '../shared/schedule';
 
 describe('回答の照合', () => {
@@ -128,6 +128,13 @@ describe('復習（間隔反復）', () => {
     expect(intervalLabel(from, '2026-12-19T13:00:00.000Z')).toBe('3時間後');
     expect(intervalLabel(from, '2026-12-22T10:00:00.000Z')).toBe('3日後');
     expect(intervalLabel(from, '2027-03-19T10:00:00.000Z')).toBe('3か月後');
+  });
+  it('再出題までの残り時間をmm:ssで表す', () => {
+    expect(countdownLabel(10 * 60_000)).toBe('10:00');
+    expect(countdownLabel(9 * 60_000 + 41_200)).toBe('09:42');
+    expect(countdownLabel(500)).toBe('00:01');
+    expect(countdownLabel(0)).toBe('');
+    expect(countdownLabel(3600_000 + 5_000)).toBe('1:00:05');
   });
   it('FSRSで次回を決め、同じ入力なら同じ結果にする', () => {
     const now = new Date('2026-12-19T10:00:00.000Z');

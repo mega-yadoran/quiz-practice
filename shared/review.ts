@@ -50,6 +50,16 @@ export function intervalLabel(from: string | Date, to: string | Date): string {
   return `${Math.round(days / 365 * 10) / 10}年後`;
 }
 
+/** Time left as mm:ss (h:mm:ss from one hour), or an empty string once it has passed. */
+export function countdownLabel(ms: number): string {
+  const total = Math.ceil(ms / 1000);
+  if (total <= 0) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hours = Math.floor(total / 3600);
+  const mmss = `${pad(Math.floor(total % 3600 / 60))}:${pad(total % 60)}`;
+  return hours ? `${hours}:${mmss}` : mmss;
+}
+
 export const reviewRateSchema = z.object({ attemptId: z.string().trim().min(1).max(100), rating: z.number().int().min(1).max(4) });
 export const favoriteSchema = z.object({ favorite: z.boolean(), attemptId: z.string().trim().min(1).max(100).optional() });
 
