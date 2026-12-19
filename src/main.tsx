@@ -111,6 +111,26 @@ function PracticeEntry(props: PracticeProps) {
   </section>;
 }
 const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+// Time left until the next learning step. With onDue, the question is asked automatically once it is due
+// (at most every 30 seconds, in case the device clock runs ahead of the server).
+function ReviewWait({ due, onDue }: { due: string; onDue?: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  const lastCheck = useRef(0);
+  const target = new Date(due).getTime();
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const timer = setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
+  }, []);
+  useEffect(() => {
+    if (!onDue || now < target + 1000 || now - lastCheck.current < 30_000) return;
+    lastCheck.current = now;
+    onDue();
+  }, [now, target]);
+  const minutes = Math.ceil((target - now) / 60_000);
+  return <p className="review-wait">次の再出題：{timeLabel(due)}<strong>{minutes > 0 ? `あと${minutes}分` : onDue ? 'まもなく出題します' : '出題できます'}</strong></p>;
+}
 function ReviewEntry(props: PracticeProps) {
   const route = useRoute();
   const playing = route.params.get('play') === '1';
@@ -129,7 +149,7 @@ function ReviewEntry(props: PracticeProps) {
       <div className="review-counts"><div><span>再出題</span><strong>{info.counts.learning}</strong></div><div><span>復習</span><strong>{info.counts.review}</strong></div><div><span>新規</span><strong>{info.counts.new}</strong></div></div>
       {remaining || pending ? <Link className="button primary wide review-start" href="/review?play=1"><span>{pending ? '続きから復習する' : '復習を始める'}</span><Icon name="arrow" /></Link>
         : <p className="review-status" role="status">{info.cards ? '今日の復習は完了しました' : '復習する問題がありません'}</p>}
-      {info.nextDue && !remaining && <p className="review-status">次の再出題：{timeLabel(info.nextDue)}</p>}
+      {info.nextDue && <ReviewWait due={info.nextDue} />}
       <p className="review-done">今日の復習済み {info.doneToday} 問</p>
       <Link className="practice-choice" href="/favorites"><span><strong>お気に入りの一覧</strong><small>{info.cards} 問を復習中</small></span><Icon name="star" /></Link>
     </>}
@@ -325,8 +345,7 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
     <div className="practice-layout">
       <section className="card practice-card" aria-label="クイズの練習">
         {!state ? !error && <Loading /> : review && !a ? <Empty icon={review.cards ? 'check' : 'star'} title={review.cards ? '今日の復習は完了しました' : '復習する問題がありません'}>
-          {review.nextDue && <p>次の再出題：{timeLabel(review.nextDue)}</p>}
-          {review.nextDue ? <button className="button primary" disabled={busy} onClick={() => next(false)}>再出題を確認する</button> : !review.cards && <Link className="button primary" href="/practice">問題集を解く</Link>}
+          {review.nextDue ? <ReviewWait due={review.nextDue} onDue={() => next(false)} /> : !review.cards && <Link className="button primary" href="/practice">問題集を解く</Link>}
         </Empty> : !reviewMode && !state.total && !a?.answered ? <Empty title={favoriteOnly ? "お気に入りの問題がありません" : "出題できる問題がありません"}><button className="button primary" onClick={onQuestions}>問題を管理する</button></Empty> : !a ? <Empty title="一巡完了"><button className="button primary" disabled={busy} onClick={() => next(true)}>次の一巡を始める</button></Empty> : <>
           {answered ? <div className="result" aria-live="polite">
             <div className={`result-badge ${a.skipped ? 'skipped' : a.correct ? 'correct' : 'incorrect'}`}><Icon name={a.skipped ? 'arrow' : a.correct ? 'check' : 'close'} size={26} />{a.skipped ? '答えを確認しました' : a.correct ? '正解です！' : '不正解です'}{a.overridden && <small>正解扱いに変更済み</small>}</div>
