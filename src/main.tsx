@@ -7,6 +7,7 @@ import type { PracticeState, Question, QuestionRow, Settings, Stats } from '../s
 import { parseReadingHints, plainSpeech, speechParts, type ReadingHint, type SpeechConfig } from '../shared/speech';
 import type { CollectionSummary } from '../shared/collections';
 import { practiceLabel, type PracticeOptions } from '../shared/practice';
+import { intervalLabel, ratingLabel, type ReviewRating, type ReviewState } from '../shared/review';
 import { announceQuestion, isNewCorrectResult, playCorrectAnswer } from './speech';
 import { Link, useRoute, navigate as go, closeRoute, updateQuery, listPage, type Page } from './router';
 import './style.css';
@@ -14,10 +15,13 @@ import './style.css';
 const pages: { id: Page; label: string; icon: string; en: string }[] = [
   { id: 'practice', label: '問題集を解く', icon: 'headphones', en: 'PRACTICE' },
   { id: 'questions', label: '問題を管理', icon: 'book', en: 'QUESTION LIBRARY' },
-  { id: 'favorites', label: 'お気に入り', icon: 'star', en: 'FAVORITES' },
+  { id: 'review', label: '復習する', icon: 'repeat', en: 'REVIEW' },
   { id: 'history', label: '学習の記録', icon: 'history', en: 'YOUR PROGRESS' },
   { id: 'settings', label: '設定', icon: 'settings', en: 'SETTINGS' },
 ];
+// Favorites are opened from the review screen, so they have a title but no menu entry.
+const pageLabels: Record<string, string> = { ...Object.fromEntries(pages.map(p => [p.id, p.label])), favorites: 'お気に入り' };
+const navActive = (id: Page, page: Page | 'not-found') => page === id || (id === 'review' && page === 'favorites');
 function ErrorBox({ error, retry }: { error: string; retry?: () => void }) {
   return <div className="error" role="alert">{error}{retry && <button className="text-button" onClick={retry}>もう一度読み込む</button>}</div>;
 }
@@ -50,31 +54,32 @@ function App() {
   const navigate = (target: Page) => go('/' + target);
   useEffect(() => {
     const viewTitle = route.view && { new: '新しい問題を追加', edit: '問題を編集', import: 'CSV取り込み', collections: '問題集を管理' }[route.view];
-    document.title = (viewTitle || pages.find(p => p.id === page)?.label || 'ページが見つかりません') + ' | Quiz Practice';
+    document.title = (viewTitle || pageLabels[page] || 'ページが見つかりません') + ' | Quiz Practice';
     if (route.pathname === '/') go('/practice' + route.search, true);
   }, [route.pathname]);
   useEffect(() => { window.speechSynthesis?.cancel(); window.scrollTo(0, 0); }, [page]);
-  const current = pages.find(p => p.id === page) ?? { label: 'ページが見つかりません', en: 'PAGE NOT FOUND', icon: 'book' };
+  const current = { label: pageLabels[page] ?? 'ページが見つかりません' };
   return <div className="app-shell">
     <aside className="sidebar">
       <Link className="brand" href="/practice"><span className="brand-mark">Q<span /></span><span>Quiz Practice</span></Link>
 
-      <nav aria-label="メインナビゲーション">{pages.map(p => <Link href={'/' + p.id} key={p.id} className={`nav-item ${page === p.id ? 'active' : ''}`} aria-current={page === p.id ? 'page' : undefined}><Icon name={p.icon} /><span>{p.label}</span>{p.id === 'favorites' && !!stats?.favorites && <span className="nav-count">{stats.favorites}</span>}</Link>)}</nav>
+      <nav aria-label="メインナビゲーション">{pages.map(p => <Link href={'/' + p.id} key={p.id} className={`nav-item ${navActive(p.id, page) ? 'active' : ''}`} aria-current={page === p.id ? 'page' : undefined}><Icon name={p.icon} /><span>{p.label}</span>{p.id === 'review' && !!stats?.reviewDue && <span className="nav-count" aria-label={`今日の復習 ${stats.reviewDue}問`}>{stats.reviewDue}</span>}</Link>)}</nav>
       <div className="account"><span className="avatar">Y</span><span><small title={email}>{email || '接続を確認しています'}</small></span><Icon name="shield" size={16} /></div>
     </aside>
     <main className="main">
       <div className="content">
-        {!(page === 'practice' && route.params.get('play') === '1') && <header className="page-heading"><h1>{current.label}</h1></header>}
+        {!((page === 'practice' || page === 'review') && route.params.get('play') === '1') && <header className="page-heading"><h1>{current.label}</h1></header>}
 
         {page === 'not-found' && <Empty title="ページが見つかりません"><Link className="button primary" href="/practice">問題集を解く</Link></Empty>}
         {page === 'practice' && <PracticeEntry settings={settings} stats={stats} refresh={refresh} onQuestions={() => navigate('questions')} />}
+        {page === 'review' && <ReviewEntry settings={settings} stats={stats} refresh={refresh} onQuestions={() => navigate('questions')} />}
         {(page === 'questions' || page === 'favorites') && <Library key={page} favoriteOnly={page === 'favorites'} refresh={refresh} />}
         {page === 'history' && <History stats={stats} />}
         {page === 'settings' && <Preferences settings={settings} onSave={s => { setSettings(s); refresh(); }} />}
         {error && <ErrorBox error={error} retry={() => void load()} />}
       </div>
     </main>
-    <nav className="mobile-nav" aria-label="モバイルナビゲーション">{pages.map(p => <Link href={'/' + p.id} key={p.id} className={page === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}><Icon name={p.icon} size={21} /><span>{p.id === 'questions' ? '問題' : p.id === 'history' ? '記録' : p.id === 'practice' ? '解く' : p.label}</span></Link>)}</nav>
+    <nav className="mobile-nav" aria-label="モバイルナビゲーション">{pages.map(p => <Link href={'/' + p.id} key={p.id} className={navActive(p.id, page) ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}><span className="mobile-nav-icon"><Icon name={p.icon} size={21} />{p.id === 'review' && !!stats?.reviewDue && <span className="mobile-nav-count" aria-label={`今日の復習 ${stats.reviewDue}問`}>{stats.reviewDue > 99 ? '99+' : stats.reviewDue}</span>}</span><span>{p.id === 'questions' ? '問題' : p.id === 'history' ? '記録' : p.id === 'practice' ? '解く' : p.id === 'review' ? '復習' : p.label}</span></Link>)}</nav>
   </div>;
 }
 
@@ -105,7 +110,33 @@ function PracticeEntry(props: PracticeProps) {
     </>}
   </section>;
 }
-function Practice({ settings, stats, refresh, onQuestions, collection, favoriteOnly }: PracticeProps & { collection: string | null; favoriteOnly: boolean }) {
+const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+function ReviewEntry(props: PracticeProps) {
+  const route = useRoute();
+  const playing = route.params.get('play') === '1';
+  const [state, setState] = useState<ReviewState | null>(null);
+  const [error, setError] = useState('');
+  const load = () => { setError(''); void api<ReviewState>('/review').then(setState).catch(e => setError((e as Error).message)); };
+  useEffect(() => { if (!playing) { setState(null); load(); } }, [playing]);
+  if (playing) return <Practice key="review" {...props} collection={null} favoriteOnly={false} mode="review" />;
+  const info = state?.review;
+  const remaining = info ? info.counts.learning + info.counts.review + info.counts.new : 0;
+  const pending = Boolean(state?.attempt && !state.attempt.answered);
+  return <section className="card practice-picker review-entry" aria-label="今日の復習">
+    <h2>今日の復習</h2>
+    {error && <ErrorBox error={error} retry={load} />}
+    {!state || !info ? !error && <Loading /> : <>
+      <div className="review-counts"><div><span>再出題</span><strong>{info.counts.learning}</strong></div><div><span>復習</span><strong>{info.counts.review}</strong></div><div><span>新規</span><strong>{info.counts.new}</strong></div></div>
+      {remaining || pending ? <Link className="button primary wide review-start" href="/review?play=1"><span>{pending ? '続きから復習する' : '復習を始める'}</span><Icon name="arrow" /></Link>
+        : <p className="review-status" role="status">{info.cards ? '今日の復習は完了しました' : '復習する問題がありません'}</p>}
+      {info.nextDue && !remaining && <p className="review-status">次の再出題：{timeLabel(info.nextDue)}</p>}
+      <p className="review-done">今日の復習済み {info.doneToday} 問</p>
+      <Link className="practice-choice" href="/favorites"><span><strong>お気に入りの一覧</strong><small>{info.cards} 問を復習中</small></span><Icon name="star" /></Link>
+    </>}
+  </section>;
+}
+function Practice({ settings, stats, refresh, onQuestions, collection, favoriteOnly, mode = 'practice' }: PracticeProps & { collection: string | null; favoriteOnly: boolean; mode?: 'practice' | 'review' }) {
+  const reviewMode = mode === 'review';
   const [state, setState] = useState<PracticeState | null>(null);
   const [stage, setStage] = useState<'ready' | 'reading' | 'answering'>('ready');
   const [answer, setAnswer] = useState('');
@@ -143,6 +174,11 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
   const load = async () => {
     setError('');
     try {
+      if (reviewMode) {
+        let review = await api<ReviewState>('/review');
+        if (!review.attempt) review = await api<ReviewState>('/review/next', { method: 'POST', body: {} });
+        update(review); return;
+      }
       let data = await api<PracticeState>('/practice/select', { method: 'POST', body: { collection, favoriteOnly } });
       if (!data.attempt && data.total) data = await api<PracticeState>('/practice/next', { method: 'POST', body: { collection, favoriteOnly } });
       update(data);
@@ -254,7 +290,10 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
   };
   const next = (newRound: boolean) => {
     unlockAudio();
-    void run(async () => { const data = await api<PracticeState>('/practice/next', { method: 'POST', body: { newRound, collection, favoriteOnly } }); update(data.total ? data : { ...data, attempt: null }); refresh(); });
+    void run(async () => {
+      if (reviewMode) { update(await api<ReviewState>('/review/next', { method: 'POST', body: {} })); refresh(); return; }
+      const data = await api<PracticeState>('/practice/next', { method: 'POST', body: { newRound, collection, favoriteOnly } }); update(data.total ? data : { ...data, attempt: null }); refresh();
+    });
   };
   const stop = () => {
     pushAudio.current ??= new Audio('/audio/push.mp3');
@@ -267,6 +306,8 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
   };
   const a = state?.attempt;
   const answered = Boolean(a?.answered);
+  const review = reviewMode ? (state as ReviewState | null)?.review : undefined;
+  const rate = (rating: ReviewRating) => void run(async () => { setState(await api<ReviewState>('/review/rate', { method: 'POST', body: { attemptId: a!.id, rating } })); refresh(); });
   const progress = state ? Math.max(0, state.seen - (a && !a.answered ? 1 : 0)) : 0;
   const receiveResult = (result: PracticeState) => {
     pendingCorrect.current = isNewCorrectResult(a, result.attempt) ? result.attempt!.id : '';
@@ -283,7 +324,10 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
 
     <div className="practice-layout">
       <section className="card practice-card" aria-label="クイズの練習">
-        {!state ? !error && <Loading /> : !state.total && !a?.answered ? <Empty title={favoriteOnly ? "お気に入りの問題がありません" : "出題できる問題がありません"}><button className="button primary" onClick={onQuestions}>問題を管理する</button></Empty> : !a ? <Empty title="一巡完了"><button className="button primary" disabled={busy} onClick={() => next(true)}>次の一巡を始める</button></Empty> : <>
+        {!state ? !error && <Loading /> : review && !a ? <Empty icon={review.cards ? 'check' : 'star'} title={review.cards ? '今日の復習は完了しました' : '復習する問題がありません'}>
+          {review.nextDue && <p>次の再出題：{timeLabel(review.nextDue)}</p>}
+          {review.nextDue ? <button className="button primary" disabled={busy} onClick={() => next(false)}>再出題を確認する</button> : !review.cards && <Link className="button primary" href="/practice">問題集を解く</Link>}
+        </Empty> : !reviewMode && !state.total && !a?.answered ? <Empty title={favoriteOnly ? "お気に入りの問題がありません" : "出題できる問題がありません"}><button className="button primary" onClick={onQuestions}>問題を管理する</button></Empty> : !a ? <Empty title="一巡完了"><button className="button primary" disabled={busy} onClick={() => next(true)}>次の一巡を始める</button></Empty> : <>
           {answered ? <div className="result" aria-live="polite">
             <div className={`result-badge ${a.skipped ? 'skipped' : a.correct ? 'correct' : 'incorrect'}`}><Icon name={a.skipped ? 'arrow' : a.correct ? 'check' : 'close'} size={26} />{a.skipped ? '答えを確認しました' : a.correct ? '正解です！' : '不正解です'}{a.overridden && <small>正解扱いに変更済み</small>}</div>
             {correctSoundError && <p className="notice" role="status">正解音を再生できませんでした。<button className="text-button" onClick={playCorrectSound}>正解音を再生</button></p>}
@@ -293,9 +337,12 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
             {state.completed && state.total > 0 && <div className="round-complete"><strong>すべての問題を一巡しました。</strong></div>}
             <div className="result-actions">
               {!a.correct && !a.skipped && <button className="text-button" disabled={busy} onClick={() => void run(async () => { unlockAudio(); receiveResult(await api(`/attempts/${a.id}/override`, { method: 'POST', body: {} })); refresh(); })}>正解扱いに変更</button>}
-              <button className="button primary wide" disabled={busy} onClick={() => next(state.completed)}>{busy ? '準備しています…' : !state.total ? '出題できる問題を確認する' : state.completed ? '次の一巡を始める' : '次の問題へ'}<Icon name="arrow" /></button>
-              <div className="visibility-actions">{a.hidden ? <p role="status"><span className="hidden-badge">非表示</span> 練習では出題されません。問題を管理から再表示できます。</p> : <button className="button secondary" disabled={busy} onClick={() => void run(async () => { await api('/questions/' + encodeURIComponent(a.questionId) + '/visibility', { method: 'PUT', body: { hidden: true } }); const query = new URLSearchParams(); if (collection !== null) query.set('collection', collection); if (favoriteOnly) query.set('favorite', '1'); const latest = await api<PracticeState>('/practice' + (query.size ? '?' + query : '')); setState({ ...latest, attempt: { ...a, hidden: true } }); refresh(); })}>この問題を再表示しない</button>}</div>
-              <button className={`button secondary ${a.favorite ? 'is-favorite' : ''}`} disabled={busy} onClick={() => void run(async () => { await api(`/favorites/${a.questionId}`, { method: 'PUT', body: { favorite: !a.favorite } }); setState({ ...state, attempt: { ...a, favorite: !a.favorite } }); refresh(); })}><Icon name="star" fill={a.favorite} />{a.favorite ? 'お気に入り済み' : 'お気に入りに追加'}</button>
+              {review?.rating && review.reviewedAt && (review.options.length > 1
+                ? <div className="rating-buttons" role="group" aria-label="覚え具合">{review.options.map(o => <button key={o.rating} type="button" className={`rating-button${review.rating === o.rating ? ' selected' : ''}`} aria-pressed={review.rating === o.rating} disabled={busy} onClick={() => rate(o.rating)}><strong>{ratingLabel[o.rating]}</strong><small>{intervalLabel(review.reviewedAt!, o.due)}</small></button>)}</div>
+                : !!review.options[0] && <p className="review-next" role="status">次の出題：{intervalLabel(review.reviewedAt, review.options[0].due)}</p>)}
+              <button className="button primary wide" disabled={busy} onClick={() => next(state.completed)}>{busy ? '準備しています…' : reviewMode ? '次の問題へ' : !state.total ? '出題できる問題を確認する' : state.completed ? '次の一巡を始める' : '次の問題へ'}<Icon name="arrow" /></button>
+              <div className="visibility-actions">{a.hidden ? <p role="status"><span className="hidden-badge">非表示</span> 練習では出題されません。問題を管理から再表示できます。</p> : <button className="button secondary" disabled={busy} onClick={() => void run(async () => { await api('/questions/' + encodeURIComponent(a.questionId) + '/visibility', { method: 'PUT', body: { hidden: true } }); const query = new URLSearchParams(); if (collection !== null) query.set('collection', collection); if (favoriteOnly) query.set('favorite', '1'); const latest = reviewMode ? await api<ReviewState>('/review') : await api<PracticeState>('/practice' + (query.size ? '?' + query : '')); setState({ ...latest, attempt: { ...a, hidden: true } }); refresh(); })}>この問題を再表示しない</button>}</div>
+              <button className={`button secondary ${a.favorite ? 'is-favorite' : ''}`} disabled={busy} onClick={() => void run(async () => { await api(`/favorites/${a.questionId}`, { method: 'PUT', body: a.favorite ? { favorite: false } : { favorite: true, attemptId: a.id } }); setState({ ...state, attempt: { ...a, favorite: !a.favorite } }); refresh(); })}><Icon name="star" fill={a.favorite} />{a.favorite ? 'お気に入り済み' : 'お気に入りに追加'}</button>
             </div>
           </div> : <>
             {(settings.showQuestion || showText || speechError === 'text') && <p className="visible-question practice-question">{a.text}</p>}
@@ -310,12 +357,13 @@ function Practice({ settings, stats, refresh, onQuestions, collection, favoriteO
             {a.retryRequested && <p className="notice" role="status">もう一回</p>}
             {stage === 'answering' && <form className="answer-form" onSubmit={e => { e.preventDefault(); void submit(); }}><label htmlFor="answer">あなたの答え</label><div className="answer-input-row"><input ref={input} id="answer" value={answer} onChange={e => setAnswer(e.target.value)} placeholder="答えを入力" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={500} enterKeyHint="done" disabled={busy} /><button className="button primary" type="submit" disabled={busy || !answer.trim()}>判定する<Icon name="arrow" size={18} /></button></div><div className="answer-options"><button className="button secondary" type="button" disabled={busy || preparing} onClick={start}><Icon name="volume" size={20} />もう一度聴く</button><button className="button secondary" type="button" disabled={busy} onClick={() => void submit(true)}>わからない・正解を見る</button></div></form>}
           </>}
-          <div className="question-meta"><span>QUESTION {a.hidden ? '—' : String(state.seen).padStart(2, '0')}</span><span>{[answered ? practiceLabel(a.collection) : '', [a.majorCategory, a.minorCategory].filter(Boolean).join(' / ') || a.category].filter(Boolean).join(' / ')}</span></div>
-          <div className="round-progress"><div><span>今回の進み具合</span><strong>{progress}<span> / {state.total} 問</span></strong></div><progress value={progress} max={state.total || 1} aria-label="今回の進み具合" /></div>
+          <div className="question-meta"><span>QUESTION {a.hidden ? '—' : String(reviewMode ? state.seen + (answered ? 0 : 1) : state.seen).padStart(2, '0')}</span><span>{[answered ? practiceLabel(a.collection) : '', [a.majorCategory, a.minorCategory].filter(Boolean).join(' / ') || a.category].filter(Boolean).join(' / ')}</span></div>
+          {review ? <div className="round-progress"><div><span>今日の残り</span><strong>{state.total}<span> 問（再出題 {review.counts.learning}・復習 {review.counts.review}・新規 {review.counts.new}）</span></strong></div><progress value={review.doneToday} max={review.doneToday + state.total || 1} aria-label="今日の復習の進み具合" /></div>
+            : <div className="round-progress"><div><span>今回の進み具合</span><strong>{progress}<span> / {state.total} 問</span></strong></div><progress value={progress} max={state.total || 1} aria-label="今回の進み具合" /></div>}
         </>}
         <div className="practice-footer">
-          <span className="pill">{state?.round ? `${state.round}巡目` : '準備中'}</span>
-          <Link className="text-button picker-back" href={favoriteOnly ? "/favorites" : "/practice"}>← {favoriteOnly ? "お気に入りへ戻る" : "問題集を選び直す"}</Link>
+          <span className="pill">{reviewMode ? '復習' : state?.round ? `${state.round}巡目` : '準備中'}</span>
+          <Link className="text-button picker-back" href={reviewMode ? '/review' : favoriteOnly ? "/favorites" : "/practice"}>← {reviewMode ? '復習のトップへ' : favoriteOnly ? "お気に入りへ戻る" : "問題集を選び直す"}</Link>
         </div>
         {error && <ErrorBox error={error} retry={() => void load()} />}
       </section>

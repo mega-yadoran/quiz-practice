@@ -68,5 +68,5 @@ export interface PracticeState {
   seen: number;
   completed: boolean;
 }
-export interface Stats { total: number; favorites: number; answered: number; correct: number; today: number; skipped: number }
+export interface Stats { total: number; favorites: number; answered: number; correct: number; today: number; skipped: number; reviewDue: number }
 export interface Settings { rate: number; showQuestion: boolean }

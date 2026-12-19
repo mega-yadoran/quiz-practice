@@ -14,6 +14,8 @@
 | `shared/model.ts` | 問題のZodスキーマ、共有型、文字列の正規化と判定 |
 | `shared/csv.ts` | CSVの解析・検証・書き出し、動作確認用の例題 |
 | `worker/index.ts` | Honoの認証、API、D1クエリ、認証後の静的配信 |
+| `worker/review.ts` | 復習の出題順・件数・評価の記録と選び直し |
+| `shared/review.ts`, `shared/schedule.ts` | 復習の評価・日付の区切り・型／FSRSによる次回期日の計算 |
 | `migrations/` | D1のSQLマイグレーション |
 | `tests/core.test.ts` | 判定・CSV・認証の単体テスト |
 | `scripts/integration.mjs` | 専用ポート・独立したローカルD1を使う統合テスト |
@@ -40,6 +42,8 @@ Workersの既存`single-page-application`設定で深いURLにもindex.htmlを�
 | `questions` | 固定ID、問題文、正解・別解、読み上げ用文章、読み指定（`readingHints`）、分野、出典、解説、出題用の乱数キー |
 | `question_sets` | 問題集名と作成日時。空文字は既存問題の未分類 |
 | `favorites` | 問題IDにひも付くお気に入り |
+| `review_cards` | お気に入り1件ごとの復習カード。FSRSの状態・次回期日・休止フラグ（お気に入り解除で`active=0`）・版番号 |
+| `review_logs` | 復習の評価記録。出題ID（一意）・評価・評価前後のカードのJSON・復習画面での回答か |
 | `rounds` | 出題範囲ごとの一巡番号・開始位置・無効化状態 |
 | `attempts` | 出題・回答の履歴。出題時の問題・正解・別解・読み上げ文・読み指定・解説なども保存 |
 | `settings` | 1行だけの設定。読み上げ速度と問題文表示 |
@@ -92,6 +96,16 @@ Workersの既存`single-page-application`設定で深いURLにもindex.htmlを�
 早押し音は`public/audio/push.mp3`。問題音声と別のAudio要素をタップ内で通常速度で再生し、300ms後の読み上げ停止で早押し音を止めない。問題切り替え・画面移動で停止する。本文の手動表示は問題ごとの一時状態。問題管理・お気に入り一覧・学習の記録の答えは共通の閉じたdetailsにまとめる。履歴APIはattemptsに保存した出題時点のaliasesを配列へ戻して返す。
 
 練習中は共通のページ見出しを省き、読み上げ中の早押しボタンを成績の下に置く。出題元の問題集名は回答確定後に出題時点のスナップショットから表示する。通常の操作説明とキャッチフレーズは表示せず、削除やデータ取り込みの注意・確認は維持する。
+
+## 復習（間隔反復、2026-12-19）
+
+`0009_review_cards.sql`で`rounds.review`、`review_cards`、`review_logs`を追加し、既存のお気に入りを新規カードとして登録する。お気に入りの追加・解除はトリガーでカードの有効化・休止と、復習の未回答出題の中止を行う。`practice_added`・`practice_membership`・`practice_restored`は`review=0`の一巡だけを無効化するよう作り直した。問題集側の一巡のクエリはすべて`review=0`で絞る。
+
+- 計算: `shared/schedule.ts`がMITライセンスの`ts-fsrs` 5.4系（Node 20以上。v6はNode 24以上のため不採用）を包む。目標正答率0.9、ゆらぎあり、学習・再学習ステップは10分。同じ入力なら同じ結果になるため、評価の選び直しは`review_logs.before`と`reviewed_at`から再計算する。画面用の型・評価の決め方・日付の区切り（日本時間4時）・間隔の表示は`shared/review.ts`にあり、画面のバンドルにFSRSを含めない。
+- 出題: `worker/review.ts`。順序は期日の再出題 → 今日が期日の復習（1日200件）→ 新規（1日20件、お気に入りに追加した順）。出題は通常の`attempts`に保存し、スナップショット・音声API・判定を共用する。同じ日に同じ問題を再出題するときと、出す問題がなく完了画面にするときは、新しい`review=1`の一巡を条件付きINSERTで作る。未回答があるときは作らないため、同時要求でも未回答は1件に保たれる。
+- 回答: `/api/attempts/:id/answer`は復習の一巡なら、回答の更新・`review_logs`の追加・カードの更新を同じbatchで行う。ログは`attempt_id`の一意制約、カードは`version`の一致と「その版から作ったログがある」ことを条件に更新するため、再送で二重に進まない。手動の正解扱いは「もう一回」を「正解」に選び直す。
+- 問題集の結果から★を付けたとき（`attemptId`付き）は、未復習のカードだけその回答を初回の評価にする（`in_review=0`。1日の上限には数えない）。
+- 全データJSONはversion 4で`reviewCards`・`reviewLogs`を含む。
 
 ## 問題登録・判定
 

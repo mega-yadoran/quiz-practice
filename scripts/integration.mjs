@@ -20,6 +20,11 @@ let logs = '';
 server.stdout.on('data', d => { logs = (logs + d).slice(-12000); });
 server.stderr.on('data', d => { logs = (logs + d).slice(-12000); });
 const base = `http://127.0.0.1:${port}`;
+// Change the local D1 directly, for states the API cannot reach quickly (such as a due time in the past).
+function sql(command) {
+  const result = spawnSync(process.execPath, [cli, 'd1', 'execute', 'q-practice', '--local', '--config', 'wrangler.local.jsonc', '--persist-to', state, '--command', command], { cwd: root, env, encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+}
 async function request(path, method = 'GET', body) {
   const r = await fetch(base + '/api' + path, { method, headers: body === undefined ? {} : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json();
@@ -56,7 +61,7 @@ try {
   await request('/speech/dictionary', 'DELETE', { term: 'Babbage' });
   assert.deepEqual((await request('/speech/dictionary')).entries, []);
   await request('/import', 'POST', [{ ...questions[0], readingHints: '表=ひょう' }]);
-  for (const path of ['/practice', '/questions/new', '/questions/test-0/edit', '/questions/import', '/questions/collections', '/favorites', '/history?page=2', '/settings']) {
+  for (const path of ['/practice', '/review', '/review?play=1', '/questions/new', '/questions/test-0/edit', '/questions/import', '/questions/collections', '/favorites', '/history?page=2', '/settings']) {
     const response = await fetch(base + path, { headers: { Accept: 'text/html', 'Sec-Fetch-Mode': 'navigate' } });
     assert.equal(response.status, 200, path);
     assert.ok((await response.text()).includes('<div id="root"></div>'), path);
@@ -166,7 +171,7 @@ try {
   assert.equal(afterDelete.total, 3 - members.length);
   for (const key of ['answered', 'correct', 'skipped', 'today']) assert.equal(afterDelete[key], beforeDelete[key], key);
   const backup = await request('/export');
-  assert.equal(backup.version, 3);
+  assert.equal(backup.version, 4);
   assert.deepEqual(backup.speechDictionary, []);
   assert.equal(backup.deletedQuestions.length, members.length);
   for (const member of members) assert.equal((await fetch(base + '/api/questions/' + encodeURIComponent(member.id))).status, 404, 'deleted question cannot be opened for editing');
@@ -370,7 +375,104 @@ try {
   await request('/questions/scope-a', 'PUT', { ...(await request('/questions/scope-a')), collection: '' });
   assert.equal((await request(renamedFavoriteUrl)).round, 0, '所属移動でお気に入りの問題集範囲をリセット');
   assert.equal((await request('/practice?favorite=1')).attempt.id, favoriteAll.attempt.id, '所属移動でお気に入り全体の進捗は維持');
-  console.log('PASS: D1実機互換テスト — 取り込み・更新・出題の同時操作・一巡・再開・判定・お気に入り・履歴・設定・書き出し');
+  // Spaced-repetition review of favorites.
+  for (;;) {
+    const { questions: favorites } = await request('/questions?favorite=1');
+    if (!favorites.length) break;
+    for (const q of favorites) await request('/favorites/' + q.id, 'PUT', { favorite: false });
+  }
+  let review = await request('/review');
+  assert.deepEqual(review.review.counts, { learning: 0, review: 0, new: 0 }, 'お気に入り解除でカードを休止');
+  assert.equal(review.review.cards, 0);
+  assert.equal((await request('/review/next', 'POST', {})).attempt, null);
+  const reviewBook = '復習テスト';
+  await request('/import', 'POST', ['rv-1', 'rv-2', 'rv-3', 'rv-4'].map(id => ({ id, text: '復習問題' + id, answer: 'R', retryAliases: ['△R'], collection: reviewBook })));
+  // A wrong 問題集 answer followed by ★ becomes the first rating (Again: back in 10 minutes).
+  let bookState = await request("/practice/next", "POST", { collection: reviewBook });
+  const firstId = bookState.attempt.questionId;
+  bookState = await request("/attempts/" + bookState.attempt.id + "/answer", "POST", { answer: "X" });
+  await request('/favorites/' + firstId, 'PUT', { favorite: true, attemptId: bookState.attempt.id });
+  await request('/favorites/' + firstId, 'PUT', { favorite: true, attemptId: bookState.attempt.id }); // Resend: rated once.
+  review = await request('/review');
+  assert.deepEqual(review.review.counts, { learning: 1, review: 0, new: 0 }, '問題集での誤答を初回の評価にする');
+  assert.ok(new Date(review.review.nextDue) > new Date(Date.now() + 9 * 60_000), '10分後に再出題');
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt, null, '期日前の再出題は出さない');
+  const others = ['rv-1', 'rv-2', 'rv-3', 'rv-4'].filter(id => id !== firstId);
+  for (const id of others.slice(0, 2)) await request('/favorites/' + id, 'PUT', { favorite: true });
+  assert.deepEqual((await request('/review')).review.counts, { learning: 1, review: 0, new: 2 });
+  assert.equal((await request('/stats')).reviewDue, 3);
+  const reviewStates = await Promise.all(Array.from({ length: 5 }, () => request('/review/next', 'POST', {})));
+  assert.equal(new Set(reviewStates.map(s => s.attempt.id)).size, 1, '復習でも同時要求で出題を重複しない');
+  review = reviewStates[0];
+  assert.equal(review.attempt.questionId, others[0], '新規はお気に入りに追加した順');
+  assert.equal(review.attempt.answer, undefined, '未回答時は正解を返さない');
+  assert.equal((await request('/review')).attempt.id, review.attempt.id, '再読込で同じ出題');
+  assert.notEqual((await request('/practice')).attempt?.id, review.attempt.id, '問題集の出題範囲と分ける');
+  await request('/questions', 'POST', { id: 'rv-added', text: '追加', answer: 'A', collection: reviewBook });
+  assert.equal((await request('/review')).attempt.id, review.attempt.id, '問題の追加で復習の出題を中止しない');
+  const correctId = review.attempt.id;
+  review = await request('/attempts/' + correctId + '/answer', 'POST', { answer: 'R' });
+  assert.equal(review.attempt.correct, true);
+  assert.equal(review.review.rating, 3, '正解は「正解」');
+  assert.deepEqual(review.review.options.map(o => o.rating), [2, 3, 4]);
+  assert.equal(review.review.doneToday, 1);
+  await request('/attempts/' + correctId + '/answer', 'POST', { answer: 'R' });
+  assert.equal((await request('/review')).review.doneToday, 1, '再送で復習記録を増やさない');
+  review = await request('/review/rate', 'POST', { attemptId: correctId, rating: 4 });
+  assert.equal(review.review.rating, 4, '評価を選び直せる');
+  const easyDue = review.review.options.find(o => o.rating === 4).due;
+  assert.equal((await fetch(base + '/api/review/rate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ attemptId: correctId, rating: 1 }) })).status, 400, '正解に「もう一回」は選べない');
+  let exportedReview = await request('/export');
+  assert.equal(exportedReview.reviewCards.find(c => c.question_id === others[0]).due, easyDue, '選び直した評価でカードを更新');
+  assert.equal(exportedReview.reviewCards.find(c => c.question_id === others[0]).reps, 1, '選び直しで復習回数を増やさない');
+  // A wrong answer changed to correct by hand counts as Good.
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt.questionId, others[1]);
+  const wrongId = review.attempt.id;
+  review = await request('/attempts/' + wrongId + '/answer', 'POST', { answer: 'X' });
+  assert.equal(review.review.rating, 1);
+  assert.deepEqual(review.review.options.map(o => o.rating), [1]);
+  review = await request('/attempts/' + wrongId + '/override', 'POST', {});
+  assert.equal(review.review.rating, 3, '正解扱いへの変更は「正解」');
+  // A correct answer after a △ retry counts as Hard.
+  await request('/favorites/' + others[2], 'PUT', { favorite: true });
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt.questionId, others[2]);
+  const retriedId = review.attempt.id;
+  review = await request('/attempts/' + retriedId + '/answer', 'POST', { answer: '△R' });
+  assert.equal(review.attempt.retryRequested, true);
+  review = await request('/attempts/' + retriedId + '/answer', 'POST', { answer: 'R' });
+  assert.equal(review.review.rating, 2, '△を挟んだ正解は「危なかった」');
+  const roundBefore = review.round;
+  // A learning step that comes due on the same day is asked again in a new review round.
+  sql(`UPDATE review_cards SET due='2000-01-01T00:00:00.000Z' WHERE question_id='${others[2]}'`);
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt.questionId, others[2], '同じ日に再出題');
+  assert.notEqual(review.attempt.id, retriedId);
+  assert.equal(review.round, roundBefore + 1);
+  review = await request('/attempts/' + review.attempt.id + '/answer', 'POST', { answer: 'R' });
+  assert.equal(review.review.doneToday, 4);
+  // With nothing due the finished screen no longer shows the last answer.
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt, null);
+  assert.equal((await request('/review')).attempt, null);
+  assert.ok(review.review.nextDue, '次の再出題を案内');
+  // Removing the favorite cancels a pending review question and keeps the card's memory state.
+  sql(`UPDATE review_cards SET due='2000-01-01T00:00:00.000Z' WHERE question_id='${firstId}'`);
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt.questionId, firstId);
+  await request('/favorites/' + firstId, 'PUT', { favorite: false });
+  assert.equal((await fetch(base + '/api/attempts/' + review.attempt.id + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: 'R' }) })).status, 409);
+  await request('/favorites/' + firstId, 'PUT', { favorite: true });
+  exportedReview = await request('/export');
+  const resumedCard = exportedReview.reviewCards.find(c => c.question_id === firstId);
+  assert.equal(resumedCard.active, 1);
+  assert.equal(resumedCard.reps, 1, '再追加で記憶の状態を引き継ぐ');
+  assert.equal(exportedReview.reviewLogs.filter(l => l.question_id === firstId).length, 1);
+  await request('/questions/' + firstId + '/visibility', 'PUT', { hidden: true });
+  assert.equal((await request('/review')).review.cards, 3, '非表示の問題は復習しない');
+  console.log('PASS: D1実機互換テスト — 取り込み・更新・出題の同時操作・一巡・再開・判定・お気に入り・復習・履歴・設定・書き出し');
 } catch (error) {
   console.error(logs);
   throw error;

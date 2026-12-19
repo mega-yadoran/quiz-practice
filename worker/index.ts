@@ -8,6 +8,8 @@ import { dictionaryEntrySchema, dictionaryTermSchema, speechRequestSchema, type 
 import { practiceScopeSchema, practiceNextSchema } from '../shared/practice';
 import { visibilitySchema } from '../shared/visibility';
 import { SpeechError, synthesize } from './speech';
+import { automaticRating, favoriteSchema, reviewRateSchema, type ReviewRating } from '../shared/review';
+import { changeRating, getReview, nextReview, rateAnswerStatements, rateFromPractice, reviewDueTotal } from './review';
 
 export interface Bindings {
   DB: D1Database;
@@ -173,7 +175,7 @@ app.get('/api/stats', async c => {
     COALESCE(SUM(CASE WHEN skipped=0 THEN correct ELSE 0 END),0) correct,
     COUNT(CASE WHEN date(answered_at,'+9 hours')=date('now','+9 hours') AND skipped=0 THEN 1 END) today,
     COALESCE(SUM(skipped),0) skipped FROM attempts WHERE answered_at IS NOT NULL AND cancelled=0`).first();
-  return c.json(result);
+  return c.json({ ...result, reviewDue: await reviewDueTotal(c.env.DB) });
 });
 app.get('/api/questions', async c => {
   const page = Math.max(1, Math.min(1000000, Number(c.req.query('page')) || 1));
@@ -232,16 +234,18 @@ app.post('/api/import', async c => {
   return c.json({ ok: true, count: questions.length });
 });
 app.put('/api/favorites/:id', async c => {
-  const { favorite } = z.object({ favorite: z.boolean() }).parse(await c.req.json());
+  const { favorite, attemptId } = favoriteSchema.parse(await c.req.json());
   const id = c.req.param('id');
   if (!await c.env.DB.prepare('SELECT id FROM questions WHERE id=? AND deleted_at IS NULL').bind(id).first()) return c.json({ error: '問題が見つかりません。' }, 404);
   if (favorite) await c.env.DB.prepare('INSERT OR IGNORE INTO favorites(question_id) SELECT id FROM questions WHERE id=? AND deleted_at IS NULL').bind(id).run();
   else await c.env.DB.prepare('DELETE FROM favorites WHERE question_id=?').bind(id).run();
+  // Added right after answering in 問題集: that answer becomes the first review rating.
+  if (favorite && attemptId) await rateFromPractice(c.env.DB, id, attemptId);
   return c.json({ ok: true });
 });
 
 async function getPractice(db: D1Database, collection: string | null = null, favoriteOnly = false): Promise<PracticeState> {
-  const round = await db.prepare('SELECT id,number FROM rounds WHERE collection IS ? AND favorite_only=? AND invalidated=0 ORDER BY id DESC LIMIT 1').bind(collection, Number(favoriteOnly)).first<{ id: number; number: number }>();
+  const round = await db.prepare('SELECT id,number FROM rounds WHERE collection IS ? AND favorite_only=? AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1').bind(collection, Number(favoriteOnly)).first<{ id: number; number: number }>();
   const count = await db.prepare('SELECT COUNT(*) total FROM questions q WHERE deleted_at IS NULL AND hidden=0 AND (? IS NULL OR collection=?) AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id))').bind(collection, collection, Number(favoriteOnly)).first<{ total: number }>();
   const total = count?.total ?? 0;
   if (!round) return { collection, round: 0, total, seen: 0, attempt: null, completed: false };
@@ -259,7 +263,7 @@ async function getPractice(db: D1Database, collection: string | null = null, fav
 app.get('/api/practice/options', async c => {
   const db = c.env.DB;
   const rows = await db.prepare(`SELECT s.name,COUNT(q.id) total,
-    (SELECT COUNT(*) FROM attempts a WHERE a.round_id=(SELECT id FROM rounds WHERE collection=s.name AND favorite_only=0 AND invalidated=0 ORDER BY id DESC LIMIT 1) AND a.answered_at IS NOT NULL AND a.cancelled=0 AND EXISTS(SELECT 1 FROM questions v WHERE v.id=a.question_id AND v.deleted_at IS NULL AND v.hidden=0)) progress
+    (SELECT COUNT(*) FROM attempts a WHERE a.round_id=(SELECT id FROM rounds WHERE collection=s.name AND favorite_only=0 AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1) AND a.answered_at IS NOT NULL AND a.cancelled=0 AND EXISTS(SELECT 1 FROM questions v WHERE v.id=a.question_id AND v.deleted_at IS NULL AND v.hidden=0)) progress
     FROM question_sets s LEFT JOIN questions q ON q.collection=s.name AND q.deleted_at IS NULL AND q.hidden=0 GROUP BY s.name ORDER BY s.name`).all();
   const last = await db.prepare(`SELECT r.collection,r.favorite_only,r.invalidated FROM settings s JOIN rounds r ON r.id=s.last_practice_round WHERE s.id=1`).first<{ collection: string | null; favorite_only: number; invalidated: number }>();
   const total = await db.prepare('SELECT COUNT(*) total FROM questions WHERE deleted_at IS NULL AND hidden=0').first<{ total: number }>();
@@ -273,7 +277,7 @@ app.get('/api/practice/options', async c => {
 app.get('/api/practice', async c => c.json(await getPractice(c.env.DB, practiceScopeSchema.parse(c.req.query('collection') ?? null), c.req.query('favorite') === '1')));
 app.post('/api/practice/select', async c => {
   const { collection, favoriteOnly } = practiceNextSchema.parse(await c.req.json());
-  await c.env.DB.prepare('UPDATE settings SET last_practice_round=(SELECT id FROM rounds WHERE collection IS ? AND favorite_only=? AND invalidated=0 ORDER BY id DESC LIMIT 1) WHERE id=1').bind(collection, Number(favoriteOnly)).run();
+  await c.env.DB.prepare('UPDATE settings SET last_practice_round=(SELECT id FROM rounds WHERE collection IS ? AND favorite_only=? AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1) WHERE id=1').bind(collection, Number(favoriteOnly)).run();
   return c.json(await getPractice(c.env.DB, collection, favoriteOnly));
 });
 app.post('/api/practice/next', async c => {
@@ -282,15 +286,15 @@ app.post('/api/practice/next', async c => {
   const state = await getPractice(db, collection, favoriteOnly);
   if (!state.total) return c.json(state);
   if ((state.attempt && !state.attempt.answered) || (state.completed && !newRound)) {
-    await db.prepare('UPDATE settings SET last_practice_round=(SELECT id FROM rounds WHERE collection IS ? AND favorite_only=? AND invalidated=0 ORDER BY id DESC LIMIT 1) WHERE id=1').bind(collection, Number(favoriteOnly)).run();
+    await db.prepare('UPDATE settings SET last_practice_round=(SELECT id FROM rounds WHERE collection IS ? AND favorite_only=? AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1) WHERE id=1').bind(collection, Number(favoriteOnly)).run();
     return c.json(state);
   }
   // Conditional insert prevents simultaneous devices from creating duplicate rounds.
-  await db.prepare(`INSERT INTO rounds(start_key,collection,favorite_only,number) SELECT ?,?,?,COALESCE((SELECT number+1 FROM rounds WHERE collection IS ? AND favorite_only=? AND invalidated=0 ORDER BY id DESC LIMIT 1),1)
-    WHERE NOT EXISTS(SELECT 1 FROM rounds WHERE collection IS ? AND favorite_only=? AND invalidated=0)
-    OR NOT EXISTS(SELECT 1 FROM questions q WHERE q.deleted_at IS NULL AND q.hidden=0 AND (? IS NULL OR q.collection=?) AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id)) AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.round_id=(SELECT id FROM rounds WHERE collection IS ? AND favorite_only=? AND invalidated=0 ORDER BY id DESC LIMIT 1) AND a.question_id=q.id))`)
+  await db.prepare(`INSERT INTO rounds(start_key,collection,favorite_only,number) SELECT ?,?,?,COALESCE((SELECT number+1 FROM rounds WHERE collection IS ? AND favorite_only=? AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1),1)
+    WHERE NOT EXISTS(SELECT 1 FROM rounds WHERE collection IS ? AND favorite_only=? AND review=0 AND invalidated=0)
+    OR NOT EXISTS(SELECT 1 FROM questions q WHERE q.deleted_at IS NULL AND q.hidden=0 AND (? IS NULL OR q.collection=?) AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id)) AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.round_id=(SELECT id FROM rounds WHERE collection IS ? AND favorite_only=? AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1) AND a.question_id=q.id))`)
     .bind(Math.random(), collection, Number(favoriteOnly), collection, Number(favoriteOnly), collection, Number(favoriteOnly), collection, collection, Number(favoriteOnly), collection, Number(favoriteOnly)).run();
-  const round = await db.prepare('SELECT * FROM rounds WHERE collection IS ? AND favorite_only=? AND invalidated=0 ORDER BY id DESC LIMIT 1').bind(collection, Number(favoriteOnly)).first<{ id: number; start_key: number }>();
+  const round = await db.prepare('SELECT * FROM rounds WHERE collection IS ? AND favorite_only=? AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1').bind(collection, Number(favoriteOnly)).first<{ id: number; start_key: number }>();
   if (!round) return c.json(await getPractice(db, collection, favoriteOnly));
   // Two indexed ranges pick an unseen question without ORDER BY RANDOM() over the whole bank.
   const select = `SELECT q.* FROM questions q WHERE q.deleted_at IS NULL AND q.hidden=0 AND (? IS NULL OR q.collection=?) AND (?=0 OR EXISTS(SELECT 1 FROM favorites f WHERE f.question_id=q.id)) AND q.random_key %COMPARE% ? AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.round_id=? AND a.question_id=q.id) ORDER BY q.random_key,q.id LIMIT 1`;
@@ -301,8 +305,12 @@ app.post('/api/practice/next', async c => {
   await db.prepare('UPDATE settings SET last_practice_round=? WHERE id=1').bind(round.id).run();
   return c.json(await getPractice(db, collection, favoriteOnly));
 });
+async function roundScope(db: D1Database, roundId: number) {
+  return db.prepare('SELECT collection,favorite_only,review FROM rounds WHERE id=?').bind(roundId).first<{ collection: string | null; favorite_only: number; review: number }>();
+}
 async function attemptScope(db: D1Database, roundId: number) {
-  const scope = await db.prepare('SELECT collection,favorite_only FROM rounds WHERE id=?').bind(roundId).first<{ collection: string | null; favorite_only: number }>();
+  const scope = await roundScope(db, roundId);
+  if (scope?.review) return getReview(db);
   return getPractice(db, scope?.collection ?? null, Boolean(scope?.favorite_only));
 }
 app.post('/api/attempts/:id/answer', async c => {
@@ -310,22 +318,38 @@ app.post('/api/attempts/:id/answer', async c => {
   if (!skip && !answer) return c.json({ error: '答えを入力してください。' }, 400);
   const row = await c.env.DB.prepare('SELECT * FROM attempts WHERE id=?').bind(c.req.param('id')).first<DbAttempt>();
   if (!row) return c.json({ error: '解答中の問題が見つかりません。' }, 404);
-  if (row.cancelled) return c.json({ error: '問題集の内容が変わりました。問題集を選び直してください。' }, 409);
+  const scope = await roundScope(c.env.DB, row.round_id);
+  if (row.cancelled) return c.json({ error: scope?.review ? '復習の対象が変わりました。復習を開き直してください。' : '問題集の内容が変わりました。問題集を選び直してください。' }, 409);
   const judgment = skip ? 'incorrect' : judgeAnswer(answer, { answer: row.answer, aliases: JSON.parse(row.aliases), retryAliases: JSON.parse(row.retryAliases) });
   if (judgment === 'retry') {
     await c.env.DB.prepare('UPDATE attempts SET retry_requested=1 WHERE id=? AND answered_at IS NULL AND cancelled=0').bind(row.id).run();
     return c.json(await attemptScope(c.env.DB, row.round_id));
   }
   const correct = judgment === 'correct';
-  await c.env.DB.prepare(`UPDATE attempts SET retry_requested=0,submitted_answer=?,correct=?,skipped=?,answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND answered_at IS NULL AND cancelled=0`)
-    .bind(answer, correct ? 1 : 0, skip ? 1 : 0, row.id).run();
+  const update = c.env.DB.prepare(`UPDATE attempts SET retry_requested=0,submitted_answer=?,correct=?,skipped=?,answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND answered_at IS NULL AND cancelled=0`)
+    .bind(answer, correct ? 1 : 0, skip ? 1 : 0, row.id);
+  // A review answer also rates the card and moves its due date, in the same transaction as the answer.
+  const rating = scope?.review && row.answered_at === null ? automaticRating({ correct, skipped: skip, retried: Boolean(row.retry_requested) }) : null;
+  await c.env.DB.batch([update, ...(rating ? await rateAnswerStatements(c.env.DB, row.question_id, row.id, rating, new Date(), true) : [])]);
   return c.json(await attemptScope(c.env.DB, row.round_id));
 });
 app.post('/api/attempts/:id/override', async c => {
   const row = await c.env.DB.prepare('SELECT round_id FROM attempts WHERE id=?').bind(c.req.param('id')).first<{ round_id: number }>();
   if (!row) return c.json({ error: '出題が見つかりません。' }, 404);
-  await c.env.DB.prepare('UPDATE attempts SET correct=1,overridden=1 WHERE id=? AND answered_at IS NOT NULL AND cancelled=0 AND skipped=0 AND correct=0').bind(c.req.param('id')).run();
+  const overridden = await c.env.DB.prepare('UPDATE attempts SET correct=1,overridden=1 WHERE id=? AND answered_at IS NOT NULL AND cancelled=0 AND skipped=0 AND correct=0').bind(c.req.param('id')).run();
+  // Changed to correct: a review rating of Again becomes Good, as for an answer judged correct.
+  if (overridden.meta.changes) await changeRating(c.env.DB, c.req.param('id'), 3);
   return c.json(await attemptScope(c.env.DB, row.round_id));
+});
+app.get('/api/review', async c => c.json(await getReview(c.env.DB)));
+app.post('/api/review/next', async c => c.json(await nextReview(c.env.DB)));
+app.post('/api/review/rate', async c => {
+  const { attemptId, rating } = reviewRateSchema.parse(await c.req.json());
+  const result = await changeRating(c.env.DB, attemptId, rating as ReviewRating);
+  if (result === 'missing') return c.json({ error: '復習の記録が見つかりません。' }, 404);
+  if (result === 'invalid') return c.json({ error: 'この解答には選べない評価です。' }, 400);
+  if (result === 'stale') return c.json({ error: 'この問題はすでに次の復習が済んでいるため、評価を変更できません。' }, 409);
+  return c.json(await getReview(c.env.DB));
 });
 app.get('/api/history', async c => {
   const page = Math.max(1, Math.min(1000000, Number(c.req.query('page')) || 1));
@@ -354,8 +378,10 @@ app.get('/api/export', async c => {
     c.env.DB.prepare('SELECT * FROM question_sets ORDER BY name'),
     c.env.DB.prepare('SELECT * FROM questions WHERE deleted_at IS NOT NULL ORDER BY id'),
     c.env.DB.prepare('SELECT * FROM speech_dictionary ORDER BY term'),
+    c.env.DB.prepare('SELECT * FROM review_cards ORDER BY question_id'),
+    c.env.DB.prepare('SELECT * FROM review_logs ORDER BY id'),
   ]);
-  return c.json({ version: 3, speechDictionary: results[7].results, deletedQuestions: results[6].results, collections: results[5].results, exportedAt: new Date().toISOString(), questions: results[0].results.map(row => ({ ...row, aliases: JSON.parse(row.aliases as string), retryAliases: JSON.parse(row.retryAliases as string) })), favorites: results[1].results, rounds: results[2].results, attempts: results[3].results, settings: results[4].results });
+  return c.json({ version: 4, reviewCards: results[8].results, reviewLogs: results[9].results, speechDictionary: results[7].results, deletedQuestions: results[6].results, collections: results[5].results, exportedAt: new Date().toISOString(), questions: results[0].results.map(row => ({ ...row, aliases: JSON.parse(row.aliases as string), retryAliases: JSON.parse(row.retryAliases as string) })), favorites: results[1].results, rounds: results[2].results, attempts: results[3].results, settings: results[4].results });
 });
 app.all('/api/*', c => c.json({ error: '指定された操作が見つかりません。' }, 404));
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));
