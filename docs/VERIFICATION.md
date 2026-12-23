@@ -171,7 +171,7 @@
 - URL: https://q-practice.yado-quiz.workers.dev
 - Worker: `q-practice`
 - D1: `q-practice`（APAC）
-- Access: メールワンタイムPIN、許可メール1件、セッション7日
+- Access: メールワンタイムPIN、許可メール1件、セッション1か月
 - プレビューURL: 無効
 - `mega-yadoran.jp`: 対象アカウントにゾーンがないため独自ドメインへの切り替えは保留
 
