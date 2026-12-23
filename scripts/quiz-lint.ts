@@ -1,13 +1,17 @@
 /// <reference types="node" />
-// 作問リンタ。使い方: npm run lint:questions -- <CSV> [<CSV>...] [--allow 除外.json] [--json] [--no-notice] [--profile suahl]
+// 作問リンタ。使い方: npm run lint:questions -- <CSV> [<CSV>...] [--allow 除外.json] [--json] [--no-notice] [--profile suahl|short-basic]
 // 出荷停止の項目が残ると終了コード1、CSVや除外ファイルを読めないと2で終わる。
 import fs from 'node:fs';
 import { parseQuestionsCsv } from '../shared/csv';
 import { loadTokenizer } from './quiz-lint/tokenizer';
 import { applyAllowlist, lintQuestion, parseAllowlist, quotedMask, ruleNames, spokenLength, type Finding, type LintQuestion, type LintResult } from './quiz-lint/rules';
 
-// 大会の傾向に合わせた基準。suahl はスアールのマンスリーカップ（2026年11月の310問：読み上げ字数の10〜90%点が47〜89字、読点2個が36%）に合わせる。
-const profiles = { suahl: { length: { min: 45, max: 90 }, maxCommas: 2 } } as const;
+// 大会の傾向や作問方式に合わせた基準。suahl はスアールのマンスリーカップ（2026年11月の310問：読み上げ字数の10〜90%点が47〜89字、読点2個が36%）に合わせる。
+// short-basic は作問ガイドの「短文基本モード」。2026-12-24のユーザー指定で字数の下限だけを35字に下げる。
+const profiles = {
+  suahl: { length: { min: 45, max: 90 }, maxCommas: 2 },
+  'short-basic': { length: { min: 35, max: 75 }, maxCommas: 1 },
+} as const;
 type Profile = keyof typeof profiles;
 
 function applyProfile(q: LintQuestion, findings: Finding[], profile: Profile | undefined): Finding[] {
@@ -52,7 +56,7 @@ function main(args: string[]): Promise<number> | number {
     }
     else files.push(args[i]);
   }
-  if (!files.length) { console.error('使い方: npm run lint:questions -- <CSV> [--allow 除外.json] [--json] [--no-notice] [--profile suahl]'); return 2; }
+  if (!files.length) { console.error('使い方: npm run lint:questions -- <CSV> [--allow 除外.json] [--json] [--no-notice] [--profile suahl|short-basic]'); return 2; }
   return run(files, allowPath, json, notices, profile);
 }
 
