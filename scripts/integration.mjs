@@ -232,6 +232,8 @@ try {
   assert.equal(opts.last.collection, book);
   assert.equal(opts.last.progress, 1);
   assert.equal(opts.collections.find(c => c.name === book).progress, 1);
+  await request('/collections', 'POST', { name: '空の問題集' });
+  assert.ok(!(await request('/practice/options')).collections.some(c => c.name === '空の問題集'), '問題のない問題集は選択肢に出さない');
   const second = await startScope(book);
   assert.notEqual(second.attempt.questionId, inBook.attempt.questionId);
   await request('/collections', 'PUT', { name: book, newName: '改名後' });
@@ -294,11 +296,13 @@ try {
   const afterHideOptions = await request('/practice/options');
   assert.equal(afterHideOptions.collections.find(c => c.name === visibilityBook).total, 1);
   assert.equal(afterHideOptions.total, beforeHide.total - 1);
+  assert.equal(afterHideOptions.collections[0].name, visibilityBook, '最近追加した問題集を先頭に並べる');
   const onlyVisible = await startScope(visibilityBook);
   assert.notEqual(onlyVisible.attempt.questionId, hiddenId);
   await hide(onlyVisible.attempt.questionId, true);
   const noVisible = await startScope(visibilityBook);
   assert.equal(noVisible.total, 0);
+  assert.ok(!(await request('/practice/options')).collections.some(c => c.name === visibilityBook), '全問が非表示の問題集は選択肢に出さない');
   assert.equal(noVisible.attempt?.answered ?? true, true, '非表示の未回答は再開しない');
   const staleHidden = await fetch(base + '/api/attempts/' + onlyVisible.attempt.id + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: 'A' }) });
   assert.equal(staleHidden.status, 409);
@@ -310,6 +314,7 @@ try {
   assert.equal((await request(scopeUrl(''))).attempt.id, untouched.attempt.id);
   const restoredVisibility = await startScope(visibilityBook);
   assert.equal(restoredVisibility.total, 1);
+  assert.ok((await request('/practice/options')).collections.some(c => c.name === visibilityBook), '再表示で選択肢に戻す');
   assert.equal(restoredVisibility.attempt.questionId, onlyVisible.attempt.questionId);
   assert.equal(restoredVisibility.attempt.hidden, false);
   await hide(hiddenId, false);

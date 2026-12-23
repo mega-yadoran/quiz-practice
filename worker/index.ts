@@ -264,7 +264,7 @@ app.get('/api/practice/options', async c => {
   const db = c.env.DB;
   const rows = await db.prepare(`SELECT s.name,COUNT(q.id) total,
     (SELECT COUNT(*) FROM attempts a WHERE a.round_id=(SELECT id FROM rounds WHERE collection=s.name AND favorite_only=0 AND review=0 AND invalidated=0 ORDER BY id DESC LIMIT 1) AND a.answered_at IS NOT NULL AND a.cancelled=0 AND EXISTS(SELECT 1 FROM questions v WHERE v.id=a.question_id AND v.deleted_at IS NULL AND v.hidden=0)) progress
-    FROM question_sets s LEFT JOIN questions q ON q.collection=s.name AND q.deleted_at IS NULL AND q.hidden=0 GROUP BY s.name ORDER BY s.name`).all();
+    FROM question_sets s JOIN questions q ON q.collection=s.name AND q.deleted_at IS NULL AND q.hidden=0 GROUP BY s.name ORDER BY s.created_at DESC,s.name`).all();
   const last = await db.prepare(`SELECT r.collection,r.favorite_only,r.invalidated FROM settings s JOIN rounds r ON r.id=s.last_practice_round WHERE s.id=1`).first<{ collection: string | null; favorite_only: number; invalidated: number }>();
   const total = await db.prepare('SELECT COUNT(*) total FROM questions WHERE deleted_at IS NULL AND hidden=0').first<{ total: number }>();
   let resume = null;

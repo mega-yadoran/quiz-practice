@@ -73,7 +73,7 @@ Workersの既存`single-page-application`設定で深いURLにもindex.htmlを�
 
 新規問題・論理削除・復元・所属変更のトリガーで、影響する一巡を`invalidated=1`にし、未回答だけを中止する。確定済みのattemptsは保持する。全体練習は所属の移動だけではリセットしない。問題集の名前変更はquestion_setsを先に更新する同一batch内で実行し、所属移動用トリガーから区別してroundsの範囲名も移す。
 
-`GET /api/practice/options`は選択用の件数・進捗・前回の範囲を返し、出題を作らない。`POST /api/practice/select`は共有スキーマで範囲を検証し、最後に開いた一巡を保存する。`GET /api/practice?collection=...`と`POST /api/practice/next`は範囲内の有効な最新一巡を使う。回答・手動正解の応答は送信されたattemptの一巡の範囲を使い、別端末で他の問題集を開いた影響を受けない。
+`GET /api/practice/options`は選択用の件数・進捗・前回の範囲を返し、出題を作らない。問題集は出題可能な問題があるものだけを`question_sets.created_at`の降順で返す（改名・問題の追加では順番は変わらない）。`POST /api/practice/select`は共有スキーマで範囲を検証し、最後に開いた一巡を保存する。`GET /api/practice?collection=...`と`POST /api/practice/next`は範囲内の有効な最新一巡を使う。回答・手動正解の応答は送信されたattemptの一巡の範囲を使い、別端末で他の問題集を開いた影響を受けない。
 
 条件付きの一巡作成・INSERT OR IGNORE・既存の一巡内の一意制約を維持する。出題INSERTは選択後も問題の所属・削除状態と一巡の有効性を再確認する。追加によるリセット後の古い未回答への送信は409。APIのスナップショット、回答再送対策、認証は従来どおり。
 

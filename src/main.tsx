@@ -112,9 +112,8 @@ function PracticeEntry(props: PracticeProps) {
 
     {!options ? !error && <Loading /> : <>
       {options.last ? <Link className="practice-choice resume-choice" href={href(options.last.collection, options.last.favoriteOnly)}><span><strong>前回（{options.last.favoriteOnly ? 'お気に入り・' : ''}{practiceLabel(options.last.collection)}）の続きから</strong><small>{options.last.progress} / {options.last.total} 問 解答済み</small></span><Icon name="arrow" /></Link> : <div className="practice-choice unavailable"><span><strong>前回の続きから</strong><small>まだ続きの練習はありません</small></span></div>}
-      <Link className="practice-choice" href={href(null)}><span><strong>全ての問題集から出題</strong><small>全 {options.total} 問</small></span><Icon name="arrow" /></Link>
-      <button className="practice-choice" aria-expanded={choosing} onClick={() => setChoosing(v => !v)}><span><strong>出題する問題集を選ぶ</strong></span><Icon name="book" /></button>
-      {choosing && <div className="practice-collections">{options.collections.map(c => c.total ? <Link key={c.name} className="practice-choice" href={href(c.name)}><span><strong>{practiceLabel(c.name)}</strong><small>{c.progress} / {c.total} 問 解答済み</small></span><Icon name="arrow" /></Link> : <div key={c.name} className="practice-choice unavailable"><span><strong>{practiceLabel(c.name)}</strong><small>問題がありません</small></span></div>)}</div>}
+      {!!options.collections.length && <button className="practice-choice" aria-expanded={choosing} onClick={() => setChoosing(v => !v)}><span><strong>出題する問題集を選ぶ</strong></span><Icon name="book" /></button>}
+      {choosing && <div className="practice-collections">{options.collections.map(c => <Link key={c.name} className="practice-choice" href={href(c.name)}><span><strong>{practiceLabel(c.name)}</strong><small>{c.progress} / {c.total} 問 解答済み</small></span><Icon name="arrow" /></Link>)}</div>}
       {!options.total && <button className="button primary" onClick={props.onQuestions}>問題を登録する</button>}
     </>}
   </section>;
