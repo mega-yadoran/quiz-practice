@@ -477,7 +477,7 @@ try {
   assert.equal(exportedReview.reviewLogs.filter(l => l.question_id === firstId).length, 1);
   await request('/questions/' + firstId + '/visibility', 'PUT', { hidden: true });
   assert.equal((await request('/review')).review.cards, 3, '非表示の問題は復習しない');
-  // Reading out to other people: ID order, progress per collection, no effect on practice or stats.
+  // Reading out to other people: registration order, progress per collection, no effect on practice or stats.
   const aloud = body => request('/read-aloud', 'PUT', body);
   const aloudOptions = () => request('/read-aloud/options');
   const statsBefore = await request('/stats');
@@ -485,28 +485,36 @@ try {
   await request('/import', 'POST', ['q-10', 'q-2', 'q-1'].map(id => ({ id, text: `狛治の問題${id}`, answer: '答え', aliases: ['別'], retryAliases: ['惜しい'], note: '解説文', collection: '問読みA', readingHints: '狛治=はくじ' })));
   await request('/import', 'POST', ['r-1', 'r-2'].map(id => ({ id, text: '問題', answer: '答え', collection: '問読みB' })));
   let reading = await aloud({ collection: '問読みA' });
-  assert.deepEqual(reading, { collection: '問読みA', total: 3, position: 1, completed: false, question: { id: 'q-1', text: '狛治（はくじ）の問題q-1', answer: '答え', aliases: ['別'], retryAliases: ['惜しい'], note: '解説文' } });
-  assert.equal((await aloud({ collection: '問読みA', finished: 'q-1' })).question.id, 'q-2');
-  assert.equal((await aloud({ collection: '問読みA', finished: 'q-1' })).question.id, 'q-2', '再送で問題を飛ばさない');
-  await request('/questions/q-10/visibility', 'PUT', { hidden: true });
-  assert.equal((await aloud({ collection: '問読みA', finished: 'q-2' })).question.id, 'q-10', '非表示の問題も問読みでは出す');
+  assert.deepEqual(reading, { collection: '問読みA', total: 3, position: 1, completed: false, question: { id: 'q-10', text: '狛治（はくじ）の問題q-10', answer: '答え', aliases: ['別'], retryAliases: ['惜しい'], note: '解説文' } });
+  assert.equal((await aloud({ collection: '問読みA', finished: 'q-10' })).question.id, 'q-2');
+  assert.equal((await aloud({ collection: '問読みA', finished: 'q-10' })).question.id, 'q-2', '再送で問題を飛ばさない');
+  await request('/questions/q-1/visibility', 'PUT', { hidden: true });
+  assert.equal((await aloud({ collection: '問読みA', finished: 'q-2' })).question.id, 'q-1', '非表示の問題も問読みでは出す');
   assert.equal((await aloud({ collection: '問読みB', finished: 'r-1' })).position, 2);
   let aloudList = await aloudOptions();
   assert.deepEqual(aloudList.last, { name: '問読みB', total: 2, progress: 1 });
   assert.equal(aloudList.collections.find(c => c.name === '問読みA').progress, 2, '問題集ごとに進み具合を持つ');
-  assert.equal((await aloud({ collection: '問読みA' })).question.id, 'q-10', '続きから再開');
-  reading = await aloud({ collection: '問読みA', finished: 'q-10' });
+  assert.equal((await aloud({ collection: '問読みA' })).question.id, 'q-1', '続きから再開');
+  reading = await aloud({ collection: '問読みA', finished: 'q-1' });
   assert.equal(reading.completed, true);
   assert.deepEqual((await aloudOptions()).last, { name: '問読みA', total: 3, progress: 3 });
-  assert.equal((await aloud({ collection: '問読みA', position: 99 })).question.id, 'q-10');
+  assert.equal((await aloud({ collection: '問読みA', position: 99 })).question.id, 'q-1');
   assert.equal((await aloud({ collection: '問読みA', position: 2 })).question.id, 'q-2');
   await request('/collections', 'PUT', { name: '問読みA', newName: '問読みC' });
   assert.deepEqual((await aloudOptions()).last, { name: '問読みC', total: 3, progress: 1 }, '改名しても進み具合を保つ');
   await request('/import', 'POST', [{ id: 'q-2', text: '問題', answer: '答え', collection: '問読みB' }]);
-  assert.equal((await aloud({ collection: '問読みC' })).question.id, 'q-10', '表示中の問題が移動したら次の問題から');
+  assert.equal((await aloud({ collection: '問読みC' })).question.id, 'q-1', '表示中の問題が移動したら次の問題から');
   assert.equal((await request('/export')).readAloudProgress.length, 2);
   await request('/collections', 'DELETE', { name: '問読みC', confirmation: '問読みC', total: 2 });
   assert.deepEqual((await request('/export')).readAloudProgress.map(p => p.collection), ['問読みB']);
+  // The first import decides the order: a later reordering changes nothing and additions go last.
+  const ordered = ids => ids.map(id => ({ id, text: '問題', answer: '答え', collection: '問読みD' }));
+  await request('/import', 'POST', ordered(['d-r1', 'd-fa']));
+  assert.equal((await aloud({ collection: '問読みD', finished: 'd-fa' })).completed, true);
+  await request('/import', 'POST', ordered(['d-0', 'd-fa', 'd-r1']));
+  reading = await aloud({ collection: '問読みD' });
+  assert.deepEqual([reading.question.id, reading.position, reading.completed], ['d-0', 3, false], '読み終えた後に追加した問題から続ける');
+  assert.equal((await aloud({ collection: '問読みD', position: 1 })).question.id, 'd-r1');
   assert.deepEqual(await aloud({ collection: 'ない問題集' }), { collection: 'ない問題集', total: 0, position: 0, completed: false, question: null });
   const statsAfter = await request('/stats');
   for (const key of ['answered', 'correct', 'today', 'skipped', 'favorites', 'reviewDue']) assert.equal(statsAfter[key], statsBefore[key], key);

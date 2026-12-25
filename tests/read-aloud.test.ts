@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annotateReadings, readAloudMoveSchema, resumeAt, sortIds } from '../shared/read-aloud';
+import { annotateReadings, readAloudMoveSchema, resumeAt } from '../shared/read-aloud';
 
 describe('readings written after words', () => {
   it('adds readings to kanji and foreign words', () => {
@@ -19,19 +19,14 @@ describe('readings written after words', () => {
     expect(annotateReadings('読みのない文', '')).toBe('読みのない文');
   });
 });
-describe('order and progress', () => {
-  it('sorts numbers in IDs by value', () => {
-    expect(sortIds(['q-10', 'q-2', 'q-1', 'p02-1', 'p01-10', 'p01-9'])).toEqual(['p01-9', 'p01-10', 'p02-1', 'q-1', 'q-2', 'q-10']);
-    expect(sortIds(['1', '01', '001'])).toEqual(['001', '01', '1']);
-  });
+describe('progress', () => {
   it('resumes at the same place after questions change', () => {
-    const at = (ids: string[], question_id: string, completed = 0) => resumeAt(ids, { question_id, completed });
-    expect(at(['q-1', 'q-2', 'q-10'], 'q-2')).toEqual({ index: 1, completed: false, progress: 1 });
-    expect(at(['q-1', 'q-10'], 'q-2')).toEqual({ index: 1, completed: false, progress: 1 });
-    expect(at(['q-1'], 'q-2')).toEqual({ index: 0, completed: false, progress: 0 });
-    expect(at(['q-1', 'q-2'], 'q-2', 1)).toEqual({ index: 1, completed: true, progress: 2 });
-    expect(at(['q-1', 'q-2', 'q-3'], 'q-2', 1)).toEqual({ index: 2, completed: false, progress: 2 });
-    expect(at([], 'q-2', 1).progress).toBe(0);
+    expect(resumeAt(1, 3, false)).toEqual({ index: 1, completed: false, progress: 1 });
+    // The last question was open when it was deleted.
+    expect(resumeAt(1, 1, false)).toEqual({ index: 0, completed: false, progress: 0 });
+    expect(resumeAt(2, 2, true)).toEqual({ index: 1, completed: true, progress: 2 });
+    // A question was added after finishing.
+    expect(resumeAt(2, 3, true)).toEqual({ index: 2, completed: false, progress: 2 });
   });
   it('rejects invalid positions', () => {
     for (const position of [0, -1, 1.5]) expect(readAloudMoveSchema.safeParse({ collection: '', position }).success).toBe(false);

@@ -16,7 +16,7 @@
 | `worker/index.ts` | Honoの認証、API、D1クエリ、認証後の静的配信 |
 | `worker/review.ts` | 復習の出題順・件数・評価の記録と選び直し |
 | `shared/review.ts`, `shared/schedule.ts` | 復習の評価・日付の区切り・型／FSRSによる次回期日の計算 |
-| `worker/read-aloud.ts`, `shared/read-aloud.ts` | 問読みの選択肢・移動／ID順・再開位置・読みのかっこ書き |
+| `worker/read-aloud.ts`, `shared/read-aloud.ts` | 問読みの選択肢・移動／再開位置・読みのかっこ書き |
 | `migrations/` | D1のSQLマイグレーション |
 | `tests/core.test.ts` | 判定・CSV・認証の単体テスト |
 | `scripts/integration.mjs` | 専用ポート・独立したローカルD1を使う統合テスト |
@@ -114,7 +114,7 @@ Workersの既存`single-page-application`設定で深いURLにもindex.htmlを�
 `0010_read_aloud_progress.sql`で`read_aloud_progress`を追加する。`rounds`・`attempts`は使わないため、成績・履歴・復習・「問題集を解く」の進捗に影響しない。
 
 - `GET /api/read-aloud/options`は問題集・件数・進み具合と、最後に開いた問題集を返す。`PUT /api/read-aloud`は`collection`だけなら続きを開き、`finished`（出題し終えた問題ID）か`position`（番号）があれば移動して、表示する問題を返す。どちらも「今の位置から1つ進む」ではなく絶対的な指定なので、再送しても問題を飛ばさない。複数の端末で同時に進めた場合は後の操作が残る。
-- 並び順は`sortIds`がID内の数字を桁揃えして比べる。再開位置は保存したIDとの前後関係で求めるので、その問題が削除・移動されても次の問題から続く。
+- 並び順は`questions`の`rowid`（最初に登録した順）。upsertと論理削除では変わらないので、`questions`を作り直すマイグレーションを書く場合は`rowid`の順を保って移す。再開位置は保存した問題との前後関係で求めるため、その問題が削除・移動されても次の問題から続く。
 - 読みは`annotateReadings`がWorkerで付ける。読み上げの`speechParts`と同じく長い語・問題ごとの指定を優先し、括弧内の文字は変更しない。
 - 問題集の名前変更・削除は、既存のbatch内で`read_aloud_progress`も更新する。全データJSONはversion 5で`readAloudProgress`を含む。
 - 消灯防止は画面のScreen Wake Lock API。非対応・拒否の場合は何もせず、画面へ戻ったときと移動操作のたびに取り直す。

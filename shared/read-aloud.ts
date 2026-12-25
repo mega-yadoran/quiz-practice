@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { parseReadingHints, plainSpeech, spokenText, type ReadingHint } from './speech';
 
-// Reading questions out to other players: one collection at a time, in ID order.
+// Reading questions out to other players: one collection at a time, in the order registered.
 // Neither finished nor position: open the collection where it was left off.
 // Both are absolute, so a resent request cannot skip a question.
 export const readAloudMoveSchema = z.object({
@@ -15,20 +15,13 @@ export interface ReadAloudOptions {
   last: { name: string; total: number; progress: number } | null;
   collections: { name: string; total: number; progress: number }[];
 }
-export interface ReadAloudProgress { question_id: string; completed: number }
 
-// Numbers inside an ID compare by value (q-2 before q-10). The raw ID breaks ties such as 1 and 01.
-const orderKey = (id: string) => id.replace(/\d+/g, n => n.padStart(20, '0')) + '\0' + id;
-export function sortIds(ids: string[]): string[] {
-  return ids.map(id => ({ id, key: orderKey(id) })).sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0).map(x => x.id);
-}
-// Works from the order of the saved ID, so it still finds the place after questions are added, moved or deleted.
-export function resumeAt(ids: string[], saved: ReadAloudProgress): { index: number; completed: boolean; progress: number } {
-  const key = orderKey(saved.question_id);
-  const done = ids.filter(id => { const k = orderKey(id); return k < key || (Boolean(saved.completed) && k === key); }).length;
-  const completed = Boolean(saved.completed) && done >= ids.length;
-  const index = Math.max(0, Math.min(done, ids.length - 1));
-  return { index, completed, progress: completed ? ids.length : index };
+// done counts the questions before the saved one, plus that one itself once it has been read (completed).
+// Counting from its place still works after questions are added, moved or deleted.
+export function resumeAt(done: number, total: number, finished: boolean): { index: number; completed: boolean; progress: number } {
+  const completed = finished && done >= total;
+  const index = Math.max(0, Math.min(done, total - 1));
+  return { index, completed, progress: completed ? total : index };
 }
 
 // Kanji, foreign words and numbers get a reading; kana, symbols and the 〇〇 blank do not.
