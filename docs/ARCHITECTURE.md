@@ -117,6 +117,7 @@ Workersの既存`single-page-application`設定で深いURLにもindex.htmlを�
 - 並び順は`questions`の`rowid`（最初に登録した順）。upsertと論理削除では変わらないので、`questions`を作り直すマイグレーションを書く場合は`rowid`の順を保って移す。再開位置は保存した問題との前後関係で求めるため、その問題が削除・移動されても次の問題から続く。
 - 読みは`annotateReadings`がWorkerで付ける。読み上げの`speechParts`と同じく長い語・問題ごとの指定を優先し、括弧内の文字は変更しない。
 - 問題集の名前変更・削除は、既存のbatch内で`read_aloud_progress`も更新する。全データJSONはversion 5で`readAloudProgress`を含む。
+- 編集は`RoutedQuestionEditor`を共用し、`&edit=1`を履歴に積んで表示中の問題を開く。保存後は表示中の番号を`position`で取り直す。
 - 消灯防止は画面のScreen Wake Lock API。非対応・拒否の場合は何もせず、画面へ戻ったときと移動操作のたびに取り直す。
 
 ## 問題登録・判定

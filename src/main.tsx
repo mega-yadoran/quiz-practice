@@ -196,6 +196,9 @@ function ReadAloud({ collection }: { collection: string }) {
   const [jump, setJump] = useState('');
   const [back, setBack] = useState<number | null>(null);
   const keepAwake = useWakeLock();
+  // ?edit=1 opens the editor for the question on screen, so the browser's back button closes it.
+  const editing = useRoute().params.get('edit') === '1';
+  const page = '/read-aloud?play=1&collection=' + encodeURIComponent(collection);
   const move = async (to: { finished?: string; position?: number } = {}, returnTo: number | null = null) => {
     setBusy(true); setError('');
     try {
@@ -204,6 +207,12 @@ function ReadAloud({ collection }: { collection: string }) {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
   useEffect(() => { void move(); }, []);
+  // Same place after an edit; if the question left this collection, the one after it takes the place.
+  const showEdited = async () => {
+    setBusy(true); setError('');
+    try { setState(await api<ReadAloudState>('/read-aloud', { method: 'PUT', body: { collection, position: state!.position } })); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
   const moveTo = (to: { finished?: string; position?: number }, returnTo: number | null = null) => { void keepAwake(); void move(to, returnTo); };
   const q = state?.question;
   const done = state ? state.completed ? state.total : state.position - 1 : 0;
@@ -212,7 +221,7 @@ function ReadAloud({ collection }: { collection: string }) {
       {!state ? !error && <Loading /> : !q ? <Empty title="この問題集に問題がありません" /> : <>
         <div className="read-aloud-head"><span>{practiceLabel(collection)}</span><strong>{state.position}<small> / {state.total} 問目</small></strong></div>
         {state.completed ? <Empty icon="check" title="最後の問題まで出題しました"><button className="button primary" disabled={busy} onClick={() => moveTo({ position: 1 })}>最初から出題する</button></Empty> : <div className="read-aloud-body">
-          <p className="read-aloud-id">ID：{q.id}</p>
+          <div className="read-aloud-id"><p>ID：{q.id}</p><button className="icon-button" aria-label="この問題を編集" title="この問題を編集" disabled={busy} onClick={() => go(page + '&edit=1', false, true)}><Icon name="edit" size={20} /></button></div>
           <p className="read-aloud-text">{q.text}</p>
           <div className="read-aloud-answer">
             <span>答え</span><h2>{q.answer}</h2>
@@ -232,11 +241,12 @@ function ReadAloud({ collection }: { collection: string }) {
         <Link className="text-button picker-back" href="/read-aloud">← 問題集を選び直す</Link>
       </div>
     </section>
-    {error && <ErrorBox error={error} retry={state ? undefined : () => void move()} />}
+    {error && <ErrorBox error={error} retry={() => void move()} />}
     {q && state && <div className="read-aloud-actions">
       <button className="button secondary" disabled={busy || (!state.completed && state.position === 1)} onClick={() => moveTo({ position: state.completed ? state.total : state.position - 1 })}>前の問題</button>
       {!state.completed && <button className="button primary" disabled={busy} onClick={() => moveTo({ finished: q.id })}>{state.position === state.total ? '出題を終える' : '次の問題'}<Icon name="arrow" /></button>}
     </div>}
+    {editing && q && !state?.completed && <RoutedQuestionEditor key={q.id} id={q.id} showDetails onClose={() => closeRoute(page)} onSaved={() => { closeRoute(page); void showEdited(); }} />}
   </div>;
 }
 const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
@@ -676,7 +686,7 @@ function CollectionsDialog({ onClose, onChanged }: { onClose: () => void; onChan
   </Modal>;
 }
 
-function RoutedQuestionEditor({ id, onClose, onSaved }: { id?: string; onClose: () => void; onSaved: () => void }) {
+function RoutedQuestionEditor({ id, showDetails, onClose, onSaved }: { id?: string; showDetails?: boolean; onClose: () => void; onSaved: () => void }) {
   const [question, setQuestion] = useState<Question | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -686,10 +696,10 @@ function RoutedQuestionEditor({ id, onClose, onSaved }: { id?: string; onClose: 
     return () => { active = false; };
   }, [id]);
   if (id && !question) return <Modal title="問題を編集" onClose={onClose}>{error ? <ErrorBox error={error} /> : <Loading />}</Modal>;
-  return <QuestionEditor question={question} onClose={onClose} onSaved={onSaved} />;
+  return <QuestionEditor question={question} showDetails={showDetails} onClose={onClose} onSaved={onSaved} />;
 }
 
-function QuestionEditor({ question, onClose, onSaved }: { question: Question | null; onClose: () => void; onSaved: () => void }) {
+function QuestionEditor({ question, showDetails = false, onClose, onSaved }: { question: Question | null; showDetails?: boolean; onClose: () => void; onSaved: () => void }) {
   const [q, setQ] = useState<Question>(question ?? { id: `q-${crypto.randomUUID().slice(0, 8)}`, text: '', answer: '', aliases: [], retryAliases: [], collection: '', majorCategory: '', minorCategory: '', reading: '', readingHints: '', category: '', source: '', note: '' });
   const [aliases, setAliases] = useState(question?.aliases.join('\n') ?? '');
   const [retryAliases, setRetryAliases] = useState(question?.retryAliases.join('\n') ?? '');
@@ -711,7 +721,7 @@ function QuestionEditor({ question, onClose, onSaved }: { question: Question | n
     <div className="form-columns"><label>正解 <span className="required">必須</span><input required maxLength={300} value={q.answer} onChange={e => change('answer', e.target.value)} placeholder="例：富士山" /></label><label>分野<input maxLength={100} value={q.category} onChange={e => change('category', e.target.value)} placeholder="例：地理" /></label></div>
     <label>正解として認める別表記<textarea rows={2} value={aliases} onChange={e => setAliases(e.target.value)} placeholder={'ふじさん\nフジサン'} /><small>1行に1つずつ。ひらがな・カタカナの違いは自動では吸収しません。</small></label>
     <label>「もう一回」と聞き直す答え（△）<textarea rows={2} value={retryAliases} onChange={e => setRetryAliases(e.target.value)} /><small>1行に1つずつ。正誤を確定せず、同じ問題に再回答します。</small></label>
-    <details className="advanced"><summary>読み上げ・出典・メモを設定</summary><label>読み上げ用の問題文<textarea rows={3} maxLength={4000} value={q.reading} onChange={e => change('reading', e.target.value)} /></label><label>読み指定<input maxLength={2000} value={q.readingHints ?? ''} onChange={e => change('readingHints', e.target.value)} placeholder="例：表=ひょう|Babbage=バベッジ" /><small>読み間違える語だけを「語=読み」で指定し、| で区切ります。^ と ! でアクセントも指定できます（例：箸=^は!し）。</small></label><label>出典<input maxLength={1000} value={q.source} onChange={e => change('source', e.target.value)} /></label><label>メモ・解説<textarea rows={3} maxLength={4000} value={q.note} onChange={e => change('note', e.target.value)} /></label></details>
+    <details className="advanced" open={showDetails}><summary>読み上げ・出典・メモを設定</summary><label>読み上げ用の問題文<textarea rows={3} maxLength={4000} value={q.reading} onChange={e => change('reading', e.target.value)} /></label><label>読み指定<input maxLength={2000} value={q.readingHints ?? ''} onChange={e => change('readingHints', e.target.value)} placeholder="例：表=ひょう|Babbage=バベッジ" /><small>読み間違える語だけを「語=読み」で指定し、| で区切ります。^ と ! でアクセントも指定できます（例：箸=^は!し）。</small></label><label>出典<input maxLength={1000} value={q.source} onChange={e => change('source', e.target.value)} /></label><label>メモ・解説<textarea rows={3} maxLength={4000} value={q.note} onChange={e => change('note', e.target.value)} /></label></details>
     <div className="modal-actions"><button className="button secondary" type="button" disabled={busy} onClick={onClose}>キャンセル</button><button className="button primary" disabled={busy}>{busy ? '保存しています…' : '保存する'}</button></div>
   </form></Modal>;
 }

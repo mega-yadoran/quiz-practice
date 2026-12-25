@@ -138,8 +138,9 @@
 .read-aloud-head small { font-size: 12px; font-weight: 400; }
 .read-aloud-body { padding: 8px 28px 0; }
 .read-aloud-body p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.read-aloud-body .read-aloud-id { font-size: 12px; color: #7e8980; }
-.read-aloud-body .read-aloud-text { margin: 12px 0 22px; font-size: 23px; line-height: 1.85; font-weight: 500; }
+.read-aloud-id { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; color: #7e8980; }
+.read-aloud-id .icon-button { display: grid; place-items: center; flex-shrink: 0; min-width: 44px; min-height: 44px; margin-right: -12px; }
+.read-aloud-body .read-aloud-text { margin: 4px 0 22px; font-size: 23px; line-height: 1.85; font-weight: 500; }
 .read-aloud-answer { padding: 16px 18px; border-radius: 12px; background: #eff4ea; }
 .read-aloud-answer span, .read-aloud-note span { display: block; font-size: 12px; color: #6f7d68; }
 .read-aloud-answer h2 { margin: 0; font-size: 28px; line-height: 1.5; color: var(--green); overflow-wrap: anywhere; }
@@ -157,6 +158,6 @@
 @media (max-width: 700px) {
   .read-aloud-head { padding: 16px 20px 0; }
   .read-aloud-body { padding: 6px 20px 0; }
-  .read-aloud-body .read-aloud-text { font-size: 21px; line-height: 1.8; margin: 8px 0 18px; }
+  .read-aloud-body .read-aloud-text { font-size: 21px; line-height: 1.8; margin: 0 0 18px; }
   .read-aloud-actions { bottom: calc(60px + env(safe-area-inset-bottom)); }
 }
