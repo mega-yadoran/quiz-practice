@@ -9,6 +9,8 @@ import { practiceScopeSchema, practiceNextSchema } from '../shared/practice';
 import { visibilitySchema } from '../shared/visibility';
 import { SpeechError, synthesize } from './speech';
 import { automaticRating, favoriteSchema, reviewRateSchema, type ReviewRating } from '../shared/review';
+import { readAloudMoveSchema } from '../shared/read-aloud';
+import { moveReadAloud, readAloudOptions } from './read-aloud';
 import { changeRating, getReview, nextReview, rateAnswerStatements, rateFromPractice, reviewDueTotal } from './review';
 
 export interface Bindings {
@@ -138,6 +140,7 @@ app.put('/api/collections', async c => {
       c.env.DB.prepare('UPDATE question_sets SET name=? WHERE name=?').bind(newName, name),
       c.env.DB.prepare("UPDATE questions SET collection=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE collection=? AND deleted_at IS NULL").bind(newName, name),
       c.env.DB.prepare('UPDATE rounds SET collection=? WHERE collection=?').bind(newName, name),
+      c.env.DB.prepare('UPDATE read_aloud_progress SET collection=? WHERE collection=?').bind(newName, name),
     ]);
   } catch (error) {
     if (error instanceof Error && error.message.includes('UNIQUE constraint failed: question_sets.name')) return c.json({ error: '同じ名前の問題集があります。' }, 409);
@@ -163,6 +166,7 @@ app.delete('/api/collections', async c => {
     c.env.DB.prepare("UPDATE attempts SET cancelled=1,skipped=1,retry_requested=0,answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE answered_at IS NULL AND question_id IN (SELECT id FROM questions WHERE collection=? AND deleted_at IS NULL) AND " + unchanged).bind(name, name, total),
     c.env.DB.prepare("UPDATE questions SET deleted_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE collection=? AND deleted_at IS NULL AND " + unchanged).bind(name, name, total),
     c.env.DB.prepare('DELETE FROM question_sets WHERE name=? AND NOT EXISTS(SELECT 1 FROM questions WHERE collection=? AND deleted_at IS NULL) AND (?=0 OR changes()=?)').bind(name, name, total, total),
+    c.env.DB.prepare('DELETE FROM read_aloud_progress WHERE collection=? AND NOT EXISTS(SELECT 1 FROM question_sets WHERE name=?)').bind(name, name),
   ]);
   if (!result[3].meta.changes) return c.json({ error: '問題集の内容が変わりました。管理画面を読み直してください。' }, 409);
   return c.json({ ok: true, count: total });
@@ -341,6 +345,11 @@ app.post('/api/attempts/:id/override', async c => {
   if (overridden.meta.changes) await changeRating(c.env.DB, c.req.param('id'), 3);
   return c.json(await attemptScope(c.env.DB, row.round_id));
 });
+app.get('/api/read-aloud/options', async c => c.json(await readAloudOptions(c.env.DB)));
+app.put('/api/read-aloud', async c => {
+  const move = readAloudMoveSchema.parse(await c.req.json());
+  return c.json(await moveReadAloud(c.env.DB, move, await speechDictionary(c.env.DB)));
+});
 app.get('/api/review', async c => c.json(await getReview(c.env.DB)));
 app.post('/api/review/next', async c => c.json(await nextReview(c.env.DB)));
 app.post('/api/review/rate', async c => {
@@ -380,8 +389,9 @@ app.get('/api/export', async c => {
     c.env.DB.prepare('SELECT * FROM speech_dictionary ORDER BY term'),
     c.env.DB.prepare('SELECT * FROM review_cards ORDER BY question_id'),
     c.env.DB.prepare('SELECT * FROM review_logs ORDER BY id'),
+    c.env.DB.prepare('SELECT * FROM read_aloud_progress ORDER BY collection'),
   ]);
-  return c.json({ version: 4, reviewCards: results[8].results, reviewLogs: results[9].results, speechDictionary: results[7].results, deletedQuestions: results[6].results, collections: results[5].results, exportedAt: new Date().toISOString(), questions: results[0].results.map(row => ({ ...row, aliases: JSON.parse(row.aliases as string), retryAliases: JSON.parse(row.retryAliases as string) })), favorites: results[1].results, rounds: results[2].results, attempts: results[3].results, settings: results[4].results });
+  return c.json({ version: 5, readAloudProgress: results[10].results, reviewCards: results[8].results, reviewLogs: results[9].results, speechDictionary: results[7].results, deletedQuestions: results[6].results, collections: results[5].results, exportedAt: new Date().toISOString(), questions: results[0].results.map(row => ({ ...row, aliases: JSON.parse(row.aliases as string), retryAliases: JSON.parse(row.retryAliases as string) })), favorites: results[1].results, rounds: results[2].results, attempts: results[3].results, settings: results[4].results });
 });
 app.all('/api/*', c => c.json({ error: '指定された操作が見つかりません。' }, 404));
 app.get('*', c => c.env.ASSETS.fetch(c.req.raw));

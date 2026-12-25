@@ -4,7 +4,7 @@ import { parseRoute, listPage, navigate, closeRoute, updateQuery } from '../src/
 afterEach(() => vi.unstubAllGlobals());
 describe('URL routing', () => {
   it('resolves menu pages and nested screens', () => {
-    for (const page of ['practice', 'questions', 'favorites', 'history', 'settings']) expect(parseRoute('/' + page)).toEqual({ page });
+    for (const page of ['practice', 'read-aloud', 'questions', 'favorites', 'history', 'settings']) expect(parseRoute('/' + page)).toEqual({ page });
     expect(parseRoute('/')).toEqual({ page: 'practice' });
     for (const view of ['new', 'import', 'collections']) expect(parseRoute('/questions/' + view)).toEqual({ page: 'questions', view });
     expect(parseRoute('/favorites/' + encodeURIComponent('日本語/a ?#%') + '/edit')).toEqual({ page: 'favorites', view: 'edit', id: '日本語/a ?#%' });

@@ -1,11 +1,11 @@
 import React, { useSyncExternalStore } from 'react';
 
-export type Page = 'practice' | 'review' | 'questions' | 'favorites' | 'history' | 'settings';
+export type Page = 'practice' | 'read-aloud' | 'review' | 'questions' | 'favorites' | 'history' | 'settings';
 export type Route = { page: Page | 'not-found'; view?: 'new' | 'edit' | 'import' | 'collections'; id?: string };
 export function parseRoute(pathname: string): Route {
   const path = pathname.replace(/\/+$/, '') || '/';
   if (path === '/') return { page: 'practice' };
-  const match = /^\/(practice|review|questions|favorites|history|settings)(?:\/(.*))?$/.exec(path);
+  const match = /^\/(practice|read-aloud|review|questions|favorites|history|settings)(?:\/(.*))?$/.exec(path);
   if (!match) return { page: 'not-found' };
   const page = match[1] as Page;
   const rest = match[2];

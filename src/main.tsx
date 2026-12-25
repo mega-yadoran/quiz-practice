@@ -7,17 +7,20 @@ import type { PracticeState, Question, QuestionRow, Settings, Stats } from '../s
 import { parseReadingHints, plainSpeech, speechParts, type ReadingHint, type SpeechConfig } from '../shared/speech';
 import type { CollectionSummary } from '../shared/collections';
 import { practiceLabel, type PracticeOptions } from '../shared/practice';
+import type { ReadAloudOptions, ReadAloudState } from '../shared/read-aloud';
 import { countdownLabel, intervalLabel, ratingLabel, type ReviewRating, type ReviewState } from '../shared/review';
 import { announceQuestion, isNewCorrectResult, playCorrectAnswer } from './speech';
 import { Link, useRoute, navigate as go, closeRoute, updateQuery, listPage, type Page } from './router';
 import './style.css';
 
-const pages: { id: Page; label: string; icon: string; en: string }[] = [
-  { id: 'practice', label: '問題集を解く', icon: 'headphones', en: 'PRACTICE' },
-  { id: 'questions', label: '問題を管理', icon: 'book', en: 'QUESTION LIBRARY' },
-  { id: 'review', label: '復習する', icon: 'repeat', en: 'REVIEW' },
-  { id: 'history', label: '学習の記録', icon: 'history', en: 'YOUR PROGRESS' },
-  { id: 'settings', label: '設定', icon: 'settings', en: 'SETTINGS' },
+// short is the label in the mobile bar. Pages without one are listed under その他 there.
+const pages: { id: Page; label: string; icon: string; short?: string }[] = [
+  { id: 'practice', label: '問題集を解く', icon: 'headphones', short: '解く' },
+  { id: 'read-aloud', label: '問読みする', icon: 'megaphone', short: '問読み' },
+  { id: 'review', label: '復習する', icon: 'repeat', short: '復習' },
+  { id: 'questions', label: '問題を管理', icon: 'book', short: '問題' },
+  { id: 'history', label: '学習の記録', icon: 'history' },
+  { id: 'settings', label: '設定', icon: 'settings' },
 ];
 // Favorites are opened from the review screen, so they have a title but no menu entry.
 const pageLabels: Record<string, string> = { ...Object.fromEntries(pages.map(p => [p.id, p.label])), favorites: 'お気に入り' };
@@ -32,6 +35,27 @@ function Empty({ icon = 'book', title, children }: { icon?: string; title: strin
 function Pager({ page, total, onChange }: { page: number; total: number; onChange: (page: number) => void }) {
   if (total <= 20) return null;
   return <div className="pager"><button className="button small secondary" disabled={page === 1} onClick={() => onChange(page - 1)}>前へ</button><span>{page} / {Math.ceil(total / 20)} ページ</span><button className="button small secondary" disabled={page * 20 >= total} onClick={() => onChange(page + 1)}>次へ</button></div>;
+}
+
+function MobileNav({ page, reviewDue }: { page: Page | 'not-found'; reviewDue: number }) {
+  const [open, setOpen] = useState(false);
+  const more = useRef<HTMLDivElement>(null);
+  useEffect(() => setOpen(false), [page]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => { if (!more.current?.contains(e.target as Node)) setOpen(false); };
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
+  }, [open]);
+  const others = pages.filter(p => !p.short);
+  return <nav className="mobile-nav" aria-label="モバイルナビゲーション">
+    {pages.filter(p => p.short).map(p => <Link href={'/' + p.id} key={p.id} className={navActive(p.id, page) ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}><span className="mobile-nav-icon"><Icon name={p.icon} size={21} />{p.id === 'review' && !!reviewDue && <span className="mobile-nav-count" aria-label={`今日の復習 ${reviewDue}問`}>{reviewDue > 99 ? '99+' : reviewDue}</span>}</span><span>{p.short}</span></Link>)}
+    <div className="mobile-more" ref={more}>
+      <button type="button" className={open || others.some(p => p.id === page) ? 'active' : ''} aria-expanded={open} aria-controls="mobile-more-menu" onClick={() => setOpen(v => !v)}><span className="mobile-nav-icon"><Icon name="more" size={21} /></span><span>その他</span></button>
+      {open && <div className="mobile-more-menu" id="mobile-more-menu">{others.map(p => <Link href={'/' + p.id} key={p.id} className={page === p.id ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined} onClick={() => setOpen(false)}><Icon name={p.icon} size={21} /><span>{p.label}</span></Link>)}</div>}
+    </div>
+  </nav>;
 }
 
 function App() {
@@ -68,10 +92,11 @@ function App() {
     </aside>
     <main className="main">
       <div className="content">
-        {!((page === 'practice' || page === 'review') && route.params.get('play') === '1') && <header className="page-heading"><h1>{current.label}</h1></header>}
+        {!((page === 'practice' || page === 'read-aloud' || page === 'review') && route.params.get('play') === '1') && <header className="page-heading"><h1>{current.label}</h1></header>}
 
         {page === 'not-found' && <Empty title="ページが見つかりません"><Link className="button primary" href="/practice">問題集を解く</Link></Empty>}
         {page === 'practice' && <PracticeEntry settings={settings} refresh={refresh} onQuestions={() => navigate('questions')} />}
+        {page === 'read-aloud' && <ReadAloudEntry onQuestions={() => navigate('questions')} />}
         {page === 'review' && <ReviewEntry settings={settings} refresh={refresh} onQuestions={() => navigate('questions')} />}
         {(page === 'questions' || page === 'favorites') && <Library key={page} favoriteOnly={page === 'favorites'} refresh={refresh} />}
         {page === 'history' && <History stats={stats} />}
@@ -79,7 +104,7 @@ function App() {
         {error && <ErrorBox error={error} retry={() => void load()} />}
       </div>
     </main>
-    <nav className="mobile-nav" aria-label="モバイルナビゲーション">{pages.map(p => <Link href={'/' + p.id} key={p.id} className={navActive(p.id, page) ? 'active' : ''} aria-current={page === p.id ? 'page' : undefined}><span className="mobile-nav-icon"><Icon name={p.icon} size={21} />{p.id === 'review' && !!stats?.reviewDue && <span className="mobile-nav-count" aria-label={`今日の復習 ${stats.reviewDue}問`}>{stats.reviewDue > 99 ? '99+' : stats.reviewDue}</span>}</span><span>{p.id === 'questions' ? '問題' : p.id === 'history' ? '記録' : p.id === 'practice' ? '解く' : p.id === 'review' ? '復習' : p.label}</span></Link>)}</nav>
+    <MobileNav page={page} reviewDue={stats?.reviewDue ?? 0} />
   </div>;
 }
 
@@ -117,6 +142,102 @@ function PracticeEntry(props: PracticeProps) {
       {!options.total && <button className="button primary" onClick={props.onQuestions}>問題を登録する</button>}
     </>}
   </section>;
+}
+// Reading questions out to other people: no judging, no history. Progress is kept per collection on the server.
+function ReadAloudEntry({ onQuestions }: { onQuestions: () => void }) {
+  const route = useRoute();
+  const collection = route.params.get('collection');
+  const playing = route.params.get('play') === '1' && collection !== null;
+  const [options, setOptions] = useState<ReadAloudOptions | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [error, setError] = useState('');
+  const load = () => { setError(''); void api<ReadAloudOptions>('/read-aloud/options').then(setOptions).catch(e => setError((e as Error).message)); };
+  useEffect(() => { if (!playing) { setOptions(null); setChoosing(false); load(); } }, [playing]);
+  const href = (name: string) => '/read-aloud?play=1&collection=' + encodeURIComponent(name);
+  if (playing) return <ReadAloud key={collection} collection={collection} />;
+  return <section className="card practice-picker" aria-label="問読みする問題集">
+    <h2>問読みする問題集</h2>
+    {error && <ErrorBox error={error} retry={load} />}
+    {!options ? !error && <Loading /> : <>
+      {options.last ? <Link className="practice-choice resume-choice" href={href(options.last.name)}><span><strong>前回（{practiceLabel(options.last.name)}）の続きから</strong><small>{options.last.progress} / {options.last.total} 問 出題済み</small></span><Icon name="arrow" /></Link> : <div className="practice-choice unavailable"><span><strong>前回の続きから</strong><small>まだ続きの問読みはありません</small></span></div>}
+      {!!options.collections.length && <button className="practice-choice" aria-expanded={choosing} onClick={() => setChoosing(v => !v)}><span><strong>問読みする問題集を選ぶ</strong></span><Icon name="book" /></button>}
+      {choosing && <div className="practice-collections">{options.collections.map(c => <Link key={c.name} className="practice-choice" href={href(c.name)}><span><strong>{practiceLabel(c.name)}</strong><small>{c.progress} / {c.total} 問 出題済み</small></span><Icon name="arrow" /></Link>)}</div>}
+      {!options.collections.length && <button className="button primary" onClick={onQuestions}>問題を登録する</button>}
+    </>}
+  </section>;
+}
+// Keep the screen on while someone is reading from it. Not every browser supports or allows it.
+function useWakeLock() {
+  const lock = useRef<WakeLockSentinel | null>(null);
+  const mounted = useRef(false);
+  const pending = useRef(false);
+  const acquire = useCallback(async () => {
+    if (pending.current || (lock.current && !lock.current.released) || document.visibilityState !== 'visible') return;
+    pending.current = true;
+    try {
+      const sentinel = await navigator.wakeLock?.request('screen');
+      if (mounted.current) lock.current = sentinel ?? null; else void sentinel?.release();
+    } catch { /* Refused, e.g. in low power mode: reading still works. */ } finally { pending.current = false; }
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    void acquire();
+    // The browser drops the lock whenever the page is hidden.
+    const visible = () => void acquire();
+    document.addEventListener('visibilitychange', visible);
+    return () => { mounted.current = false; document.removeEventListener('visibilitychange', visible); void lock.current?.release(); lock.current = null; };
+  }, [acquire]);
+  return acquire;
+}
+function ReadAloud({ collection }: { collection: string }) {
+  const [state, setState] = useState<ReadAloudState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [jump, setJump] = useState('');
+  const [back, setBack] = useState<number | null>(null);
+  const keepAwake = useWakeLock();
+  const move = async (to: { finished?: string; position?: number } = {}, returnTo: number | null = null) => {
+    setBusy(true); setError('');
+    try {
+      setState(await api<ReadAloudState>('/read-aloud', { method: 'PUT', body: { collection, ...to } }));
+      setJump(''); setBack(returnTo); window.scrollTo(0, 0);
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  useEffect(() => { void move(); }, []);
+  const moveTo = (to: { finished?: string; position?: number }, returnTo: number | null = null) => { void keepAwake(); void move(to, returnTo); };
+  const q = state?.question;
+  const done = state ? state.completed ? state.total : state.position - 1 : 0;
+  return <div className="practice-session read-aloud">
+    <section className="card practice-card" aria-label="問読み">
+      {!state ? !error && <Loading /> : !q ? <Empty title="この問題集に問題がありません" /> : <>
+        <div className="read-aloud-head"><span>{practiceLabel(collection)}</span><strong>{state.position}<small> / {state.total} 問目</small></strong></div>
+        {state.completed ? <Empty icon="check" title="最後の問題まで出題しました"><button className="button primary" disabled={busy} onClick={() => moveTo({ position: 1 })}>最初から出題する</button></Empty> : <div className="read-aloud-body">
+          <p className="read-aloud-id">ID：{q.id}</p>
+          <p className="read-aloud-text">{q.text}</p>
+          <div className="read-aloud-answer">
+            <span>答え</span><h2>{q.answer}</h2>
+            {!!q.aliases.length && <><span>別解</span><p>{q.aliases.join(' ／ ')}</p></>}
+            {!!q.retryAliases.length && <><span>もう一回</span><p className="read-aloud-retry">{q.retryAliases.join(' ／ ')}</p></>}
+          </div>
+          {q.note && <div className="read-aloud-note"><span>解説</span><p>{q.note}</p></div>}
+        </div>}
+        <div className="round-progress"><progress value={done} max={state.total} aria-label="問読みの進み具合" /></div>
+      </>}
+      <div className="practice-footer">
+        {q && state && <div className="read-aloud-jump">
+          <form onSubmit={e => { e.preventDefault(); moveTo({ position: Number(jump) }); }}><input type="number" inputMode="numeric" min={1} max={state.total} step={1} required value={jump} onChange={e => setJump(e.target.value)} placeholder={String(state.position)} aria-label="移動する問題の番号" /><span>問目へ</span><button className="button secondary" disabled={busy || !jump}>移動</button></form>
+          {!state.completed && state.position > 1 && <button className="button secondary" disabled={busy} onClick={() => moveTo({ position: 1 }, state.position)}>最初から</button>}
+          {back !== null && <button className="button secondary" disabled={busy} onClick={() => moveTo({ position: back })}>{back}問目に戻る</button>}
+        </div>}
+        <Link className="text-button picker-back" href="/read-aloud">← 問題集を選び直す</Link>
+      </div>
+    </section>
+    {error && <ErrorBox error={error} retry={state ? undefined : () => void move()} />}
+    {q && state && <div className="read-aloud-actions">
+      <button className="button secondary" disabled={busy || (!state.completed && state.position === 1)} onClick={() => moveTo({ position: state.completed ? state.total : state.position - 1 })}>前の問題</button>
+      {!state.completed && <button className="button primary" disabled={busy} onClick={() => moveTo({ finished: q.id })}>{state.position === state.total ? '出題を終える' : '次の問題'}<Icon name="arrow" /></button>}
+    </div>}
+  </div>;
 }
 const timeLabel = (iso: string) => new Date(iso).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
 // Time left until the next learning step. With onDue, the question is asked automatically once it is due

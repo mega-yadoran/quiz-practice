@@ -16,6 +16,7 @@
 | `worker/index.ts` | Honoの認証、API、D1クエリ、認証後の静的配信 |
 | `worker/review.ts` | 復習の出題順・件数・評価の記録と選び直し |
 | `shared/review.ts`, `shared/schedule.ts` | 復習の評価・日付の区切り・型／FSRSによる次回期日の計算 |
+| `worker/read-aloud.ts`, `shared/read-aloud.ts` | 問読みの選択肢・移動／ID順・再開位置・読みのかっこ書き |
 | `migrations/` | D1のSQLマイグレーション |
 | `tests/core.test.ts` | 判定・CSV・認証の単体テスト |
 | `scripts/integration.mjs` | 専用ポート・独立したローカルD1を使う統合テスト |
@@ -46,6 +47,7 @@ Workersの既存`single-page-application`設定で深いURLにもindex.htmlを�
 | `review_logs` | 復習の評価記録。出題ID（一意）・評価・評価前後のカードのJSON・復習画面での回答か |
 | `rounds` | 出題範囲ごとの一巡番号・開始位置・無効化状態 |
 | `attempts` | 出題・回答の履歴。出題時の問題・正解・別解・読み上げ文・読み指定・解説なども保存 |
+| `read_aloud_progress` | 問題集ごとの問読みの位置（表示中の問題ID・最後まで出題したか・最後に開いた日時） |
 | `settings` | 1行だけの設定。読み上げ速度と問題文表示 |
 | `speech_dictionary` | 全問題共通の読みの辞書（語・読み）。出題スナップショットを持たず、変更は次の音声生成から反映 |
 
@@ -105,7 +107,17 @@ Workersの既存`single-page-application`設定で深いURLにもindex.htmlを�
 - 出題: `worker/review.ts`。順序は期日の再出題 → 今日が期日の復習（1日200件）→ 新規（1日20件、お気に入りに追加した順）。出題は通常の`attempts`に保存し、スナップショット・音声API・判定を共用する。同じ日に同じ問題を再出題するときと、出す問題がなく完了画面にするときは、新しい`review=1`の一巡を条件付きINSERTで作る。未回答があるときは作らないため、同時要求でも未回答は1件に保たれる。
 - 回答: `/api/attempts/:id/answer`は復習の一巡なら、回答の更新・`review_logs`の追加・カードの更新を同じbatchで行う。ログは`attempt_id`の一意制約、カードは`version`の一致と「その版から作ったログがある」ことを条件に更新するため、再送で二重に進まない。手動の正解扱いは「もう一回」を「正解」に選び直す。
 - 問題集の結果から★を付けたとき（`attemptId`付き）は、未復習のカードだけその回答を初回の評価にする（`in_review=0`。1日の上限には数えない）。
-- 全データJSONはversion 4で`reviewCards`・`reviewLogs`を含む。
+- 全データJSONはversion 4から`reviewCards`・`reviewLogs`を含む。
+
+## 問読み（2026-12-25）
+
+`0010_read_aloud_progress.sql`で`read_aloud_progress`を追加する。`rounds`・`attempts`は使わないため、成績・履歴・復習・「問題集を解く」の進捗に影響しない。
+
+- `GET /api/read-aloud/options`は問題集・件数・進み具合と、最後に開いた問題集を返す。`PUT /api/read-aloud`は`collection`だけなら続きを開き、`finished`（出題し終えた問題ID）か`position`（番号）があれば移動して、表示する問題を返す。どちらも「今の位置から1つ進む」ではなく絶対的な指定なので、再送しても問題を飛ばさない。複数の端末で同時に進めた場合は後の操作が残る。
+- 並び順は`sortIds`がID内の数字を桁揃えして比べる。再開位置は保存したIDとの前後関係で求めるので、その問題が削除・移動されても次の問題から続く。
+- 読みは`annotateReadings`がWorkerで付ける。読み上げの`speechParts`と同じく長い語・問題ごとの指定を優先し、括弧内の文字は変更しない。
+- 問題集の名前変更・削除は、既存のbatch内で`read_aloud_progress`も更新する。全データJSONはversion 5で`readAloudProgress`を含む。
+- 消灯防止は画面のScreen Wake Lock API。非対応・拒否の場合は何もせず、画面へ戻ったときと移動操作のたびに取り直す。
 
 ## 問題登録・判定
 

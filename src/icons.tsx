@@ -18,6 +18,8 @@ const paths: Record<string, string> = {
   edit: 'm15 4 5 5M4 20l5-1L21 7l-5-5L4 14Z',
   mute: 'M3 9h4l5-5v16l-5-5H3ZM16 9l5 6M21 9l-5 6',
   volume: 'M3 9h4l5-5v16l-5-5H3ZM16 8a6 6 0 0 1 0 8M19 4a11 11 0 0 1 0 16',
+  megaphone: 'M3 10v4h4l10 5V5L7 10ZM7 14l1 6h3l-1-4.5M20 9.5a4 4 0 0 1 0 5',
+  more: 'M6.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M13.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0M20.5 12a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0',
   shield: 'M12 3 3 6v6c0 5 9 9 9 9s9-4 9-9V6ZM8 12l3 3 5-6',
 };
 export function Icon({ name, size = 20, fill = false, style }: { name: string; size?: number; fill?: boolean; style?: CSSProperties }) {
