@@ -477,6 +477,21 @@ try {
   assert.equal(exportedReview.reviewLogs.filter(l => l.question_id === firstId).length, 1);
   await request('/questions/' + firstId + '/visibility', 'PUT', { hidden: true });
   assert.equal((await request('/review')).review.cards, 3, '非表示の問題は復習しない');
+  // Importing with the favorite option adds every row in CSV order, resumes paused cards and keeps reviewed ones.
+  const importedFavorites = [others[0], firstId, 'rv-z', 'rv-a'].map(id => ({ id, text: '復習問題' + id, answer: 'R', collection: reviewBook }));
+  await request('/import', 'POST', importedFavorites);
+  let favoriteCards = (await request('/export')).reviewCards;
+  assert.ok(!favoriteCards.some(c => c.question_id === 'rv-z'), '指定しない取り込みではお気に入りに登録しない');
+  await request('/favorites/' + firstId, 'PUT', { favorite: false });
+  for (let i = 0; i < 2; i++) await request('/import?favorite=1', 'POST', importedFavorites); // Resend: registered once.
+  favoriteCards = (await request('/export')).reviewCards;
+  assert.equal(favoriteCards.find(c => c.question_id === firstId).active, 1, '外したお気に入りも登録し直す');
+  assert.equal(favoriteCards.find(c => c.question_id === others[0]).due, easyDue, '復習済みの予定は変えない');
+  assert.equal((await request('/review')).review.counts.new, 2);
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt.questionId, 'rv-z', '新規はCSVの行順');
+  await request('/favorites/rv-z', 'PUT', { favorite: false });
+  await request('/favorites/rv-a', 'PUT', { favorite: false });
   // Reading out to other people: registration order, progress per collection, no effect on practice or stats.
   const aloud = body => request('/read-aloud', 'PUT', body);
   const aloudOptions = () => request('/read-aloud/options');

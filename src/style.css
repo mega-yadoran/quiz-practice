@@ -161,3 +161,4 @@
   .read-aloud-body .read-aloud-text { font-size: 21px; line-height: 1.8; margin: 0 0 18px; }
   .read-aloud-actions { bottom: calc(60px + env(safe-area-inset-bottom)); }
 }
+.checkbox-label small{display:block}

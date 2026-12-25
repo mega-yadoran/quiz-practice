@@ -740,6 +740,7 @@ function ImportDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
   const [processed, setProcessed] = useState(0);
   const [busy, setBusy] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
+  const [favorite, setFavorite] = useState(false);
   const prepare = async (items: Question[]) => {
     setBusy(true); setPreview(null); setConfirmed(false);
     try {
@@ -772,10 +773,10 @@ function ImportDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
     {!!questions.length && !preview && !busy && !errors.length && <button className="button secondary" onClick={() => void prepare(questions)}>取り込み内容を確認</button>}
     {!!errors.length && <div className="error" role="alert"><strong>取り込む前に修正してください</strong><ul>{errors.slice(0, 20).map((s, i) => <li key={i}>{s}</li>)}</ul>{errors.length > 20 && <p>ほか{errors.length - 20}件</p>}</div>}
     {busy && !preview && <Loading />}
-    {preview && !errors.length && <><div className="import-summary"><span>追加 <strong>{preview.added}</strong> 問</span><span>更新 <strong>{preview.updated}</strong> 問</span></div><div className="preview-table"><table><thead><tr><th>ID</th><th>問題文（冒頭） / 分類</th><th>処理</th></tr></thead><tbody>{questions.slice(0, 20).map(q => <tr key={q.id}><td>{q.id}</td><td>{shortText(q.text)}<small>{[q.collection, q.majorCategory, q.minorCategory].filter(Boolean).join(" / ")}</small></td><td>{preview.existing.includes(q.id) ? '更新' : '追加'}</td></tr>)}</tbody></table></div>{questions.length > 20 && <p className="muted">先頭20問を表示しています。合計{questions.length}問を取り込みます。</p>}{preview.updated > 0 && <label className="checkbox-label"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />同じIDの問題を更新することを確認しました。お気に入りと過去の履歴は維持されます。</label>}</>}
+    {preview && !errors.length && <><div className="import-summary"><span>追加 <strong>{preview.added}</strong> 問</span><span>更新 <strong>{preview.updated}</strong> 問</span></div><div className="preview-table"><table><thead><tr><th>ID</th><th>問題文（冒頭） / 分類</th><th>処理</th></tr></thead><tbody>{questions.slice(0, 20).map(q => <tr key={q.id}><td>{q.id}</td><td>{shortText(q.text)}<small>{[q.collection, q.majorCategory, q.minorCategory].filter(Boolean).join(" / ")}</small></td><td>{preview.existing.includes(q.id) ? '更新' : '追加'}</td></tr>)}</tbody></table></div>{questions.length > 20 && <p className="muted">先頭20問を表示しています。合計{questions.length}問を取り込みます。</p>}<label className="checkbox-label"><input type="checkbox" checked={favorite} disabled={busy} onChange={e => setFavorite(e.target.checked)} /><span>全てお気に入りに登録する<small>「復習する」に新規の問題として入り、1日20問ずつ出題します。</small></span></label>{preview.updated > 0 && <label className="checkbox-label"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} />同じIDの問題を更新することを確認しました。お気に入りと過去の履歴は維持されます。</label>}</>}
     <div className="modal-actions"><button className="button secondary" disabled={busy} onClick={onClose}>閉じる</button><button className="button primary" disabled={busy || !preview || !!errors.length || preview.updated > 0 && !confirmed} onClick={async () => {
       setBusy(true); setProcessed(0); let done = 0;
-      try { for (let i = 0; i < questions.length; i += 200) { await api('/import', { method: 'POST', body: questions.slice(i, i + 200) }); done += questions.slice(i, i + 200).length; setProcessed(done); } onSaved(); }
+      try { for (let i = 0; i < questions.length; i += 200) { await api(favorite ? '/import?favorite=1' : '/import', { method: 'POST', body: questions.slice(i, i + 200) }); done += questions.slice(i, i + 200).length; setProcessed(done); } onSaved(); }
       catch (e) { setPreview(null); setErrors([done + '問まで登録済みです。再度ファイルを選んで取り込むと同じIDで更新・再開できます。' + (e as Error).message]); } finally { setBusy(false); }
     }}>{busy ? `${processed}問 登録済み…` : `${questions.length || ''}問を取り込む`}</button></div>
   </Modal>;

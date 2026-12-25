@@ -234,7 +234,10 @@ app.post('/api/import/preview', async c => {
 app.post('/api/import', async c => {
   const questions = z.array(questionSchema).min(1).max(500).parse(await c.req.json());
   if (new Set(questions.map(q => q.id)).size !== questions.length) return c.json({ error: '問題IDが重複しています。' }, 400);
-  await c.env.DB.batch([...new Set(questions.map(q => q.collection))].map(name => ensureCollection(c.env.DB, name)).concat(questions.map(q => upsertQuestion(c.env.DB, q))));
+  const statements = [...new Set(questions.map(q => q.collection))].map(name => ensureCollection(c.env.DB, name)).concat(questions.map(q => upsertQuestion(c.env.DB, q)));
+  // Favorites follow the CSV row order, which is also the order new review cards are asked in.
+  if (c.req.query('favorite') === '1') statements.push(c.env.DB.prepare('INSERT OR IGNORE INTO favorites(question_id) SELECT value FROM json_each(?) ORDER BY key').bind(JSON.stringify(questions.map(q => q.id))));
+  await c.env.DB.batch(statements);
   return c.json({ ok: true, count: questions.length });
 });
 app.put('/api/favorites/:id', async c => {

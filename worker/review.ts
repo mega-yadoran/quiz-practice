@@ -56,7 +56,7 @@ async function pickCard(db: D1Database, at: Date, quota: { newLeft: number; revi
     if (review) return review.question_id;
   }
   if (quota.newLeft > 0) {
-    const fresh = await db.prepare(`SELECT question_id FROM review_cards c WHERE c.state=${CARD_STATE.new} AND ${eligible} ORDER BY c.created_at,c.question_id LIMIT 1`).first<{ question_id: string }>();
+    const fresh = await db.prepare(`SELECT question_id FROM review_cards c WHERE c.state=${CARD_STATE.new} AND ${eligible} ORDER BY c.created_at,c.rowid LIMIT 1`).first<{ question_id: string }>();
     if (fresh) return fresh.question_id;
   }
   return null;
