@@ -492,6 +492,33 @@ try {
   assert.equal(review.attempt.questionId, 'rv-z', '新規はCSVの行順');
   await request('/favorites/rv-z', 'PUT', { favorite: false });
   await request('/favorites/rv-a', 'PUT', { favorite: false });
+  // Answering a favorite in 問題集 before its first review uses that answer as the first rating, once.
+  await request('/import?favorite=1', 'POST', ['pf-wrong', 'pf-right'].map(id => ({ id, text: '問題' + id, answer: 'R', collection: id })));
+  const cardOf = async id => (await request('/export')).reviewCards.find(c => c.question_id === id);
+  const practiceAnswer = async (collection, answer) => {
+    const asked = await request('/practice/next', 'POST', { collection });
+    return request('/attempts/' + asked.attempt.id + '/answer', 'POST', { answer });
+  };
+  review = await request('/review/next', 'POST', {});
+  assert.equal(review.attempt.questionId, 'pf-wrong');
+  const pendingReview = review.attempt.id;
+  const { doneToday } = review.review;
+  const practiced = await practiceAnswer('pf-wrong', 'X');
+  await request('/attempts/' + practiced.attempt.id + '/answer', 'POST', { answer: 'X' });
+  let practicedCard = await cardOf('pf-wrong');
+  assert.deepEqual([practicedCard.state, practicedCard.reps], [1, 1], '問題集での誤答は10分後に再出題');
+  assert.equal((await fetch(base + '/api/attempts/' + pendingReview + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: 'R' }) })).status, 409, '復習で待っていた同じ問題は中止');
+  await practiceAnswer('pf-right', 'R');
+  practicedCard = await cardOf('pf-right');
+  assert.deepEqual([practicedCard.state, practicedCard.reps], [2, 1], '問題集での正解は翌日以降の復習');
+  assert.equal((await request('/review')).review.doneToday, doneToday, '1日の上限には数えない');
+  // Later 問題集 answers leave a card that is already being reviewed alone.
+  await practiceAnswer('pf-right', 'X');
+  assert.deepEqual(await cardOf('pf-right'), practicedCard, '復習が始まった問題の予定は変えない');
+  // Marking the 問題集 answer as correct also corrects the first rating.
+  await request('/attempts/' + practiced.attempt.id + '/override', 'POST', {});
+  assert.equal((await cardOf('pf-wrong')).state, 2, '正解扱いへの変更を初回の評価に反映');
+  for (const id of ['pf-wrong', 'pf-right']) await request('/favorites/' + id, 'PUT', { favorite: false });
   // Reading out to other people: registration order, progress per collection, no effect on practice or stats.
   const aloud = body => request('/read-aloud', 'PUT', body);
   const aloudOptions = () => request('/read-aloud/options');

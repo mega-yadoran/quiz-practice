@@ -135,19 +135,33 @@ function updateCard(db: D1Database, questionId: string, after: ScheduleFields, v
 }
 
 /** Statements that record the answer's rating and move the card, to run in the same batch as the answer update. */
-export async function rateAnswerStatements(db: D1Database, questionId: string, attemptId: string, rating: ReviewRating, reviewedAt: Date, inReview: boolean) {
+export async function rateAnswerStatements(db: D1Database, questionId: string, attemptId: string, rating: ReviewRating, reviewedAt: Date) {
   const card = await db.prepare('SELECT * FROM review_cards WHERE question_id=?').bind(questionId).first<CardRow>();
-  return card ? logStatements(db, card, attemptId, rating, reviewedAt, inReview) : [];
+  return card ? logStatements(db, card, attemptId, rating, reviewedAt, true) : [];
+}
+
+/**
+ * Statements that use a 問題集 answer as the first rating of a favorite not reviewed yet; none for other questions.
+ * The same question waiting unanswered in the review screen is cancelled so it is not rated twice in a row.
+ */
+export async function rateFirstStatements(db: D1Database, questionId: string, attemptId: string, rating: ReviewRating, reviewedAt: Date) {
+  const card = await db.prepare('SELECT * FROM review_cards WHERE question_id=? AND active=1 AND reps=0 AND state=?').bind(questionId, CARD_STATE.new).first<CardRow>();
+  if (!card) return [];
+  return [
+    ...logStatements(db, card, attemptId, rating, reviewedAt, false),
+    db.prepare(`UPDATE attempts SET cancelled=1,skipped=1,retry_requested=0,answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      WHERE question_id=? AND answered_at IS NULL AND round_id IN (SELECT id FROM rounds WHERE review=1) AND EXISTS(SELECT 1 FROM review_logs WHERE attempt_id=?)`).bind(questionId, attemptId),
+  ];
 }
 
 /** First rating from a 問題集 answer when the question is added to favorites right after answering it. */
 export async function rateFromPractice(db: D1Database, questionId: string, attemptId: string) {
   const attempt = await db.prepare(`SELECT a.correct,a.skipped,a.answered_at FROM attempts a JOIN rounds r ON r.id=a.round_id
     WHERE a.id=? AND a.question_id=? AND a.answered_at IS NOT NULL AND a.cancelled=0 AND r.review=0`).bind(attemptId, questionId).first<{ correct: number; skipped: number; answered_at: string }>();
-  const card = await db.prepare('SELECT * FROM review_cards WHERE question_id=? AND active=1 AND reps=0 AND state=?').bind(questionId, CARD_STATE.new).first<CardRow>();
-  if (!attempt || !card) return;
+  if (!attempt) return;
   const rating = automaticRating({ correct: Boolean(attempt.correct), skipped: Boolean(attempt.skipped) });
-  await db.batch(logStatements(db, card, attemptId, rating, new Date(attempt.answered_at), false));
+  const statements = await rateFirstStatements(db, questionId, attemptId, rating, new Date(attempt.answered_at));
+  if (statements.length) await db.batch(statements);
 }
 
 /** Change the rating of the card's latest review. Returns false when the card was reviewed again since. */

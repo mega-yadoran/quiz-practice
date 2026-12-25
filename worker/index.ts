@@ -11,7 +11,7 @@ import { SpeechError, synthesize } from './speech';
 import { automaticRating, favoriteSchema, reviewRateSchema, type ReviewRating } from '../shared/review';
 import { readAloudMoveSchema } from '../shared/read-aloud';
 import { moveReadAloud, readAloudOptions } from './read-aloud';
-import { changeRating, getReview, nextReview, rateAnswerStatements, rateFromPractice, reviewDueTotal } from './review';
+import { changeRating, getReview, nextReview, rateAnswerStatements, rateFirstStatements, rateFromPractice, reviewDueTotal } from './review';
 
 export interface Bindings {
   DB: D1Database;
@@ -336,8 +336,10 @@ app.post('/api/attempts/:id/answer', async c => {
   const update = c.env.DB.prepare(`UPDATE attempts SET retry_requested=0,submitted_answer=?,correct=?,skipped=?,answered_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND answered_at IS NULL AND cancelled=0`)
     .bind(answer, correct ? 1 : 0, skip ? 1 : 0, row.id);
   // A review answer also rates the card and moves its due date, in the same transaction as the answer.
-  const rating = scope?.review && row.answered_at === null ? automaticRating({ correct, skipped: skip, retried: Boolean(row.retry_requested) }) : null;
-  await c.env.DB.batch([update, ...(rating ? await rateAnswerStatements(c.env.DB, row.question_id, row.id, rating, new Date(), true) : [])]);
+  // A 問題集 answer does so only for a favorite that has not been reviewed yet.
+  const rate = scope?.review ? rateAnswerStatements : rateFirstStatements;
+  const rating = automaticRating({ correct, skipped: skip, retried: Boolean(row.retry_requested) });
+  await c.env.DB.batch([update, ...(row.answered_at === null ? await rate(c.env.DB, row.question_id, row.id, rating, new Date()) : [])]);
   return c.json(await attemptScope(c.env.DB, row.round_id));
 });
 app.post('/api/attempts/:id/override', async c => {
