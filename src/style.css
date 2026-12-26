@@ -65,7 +65,7 @@
 .picker-back { display: inline-block; margin-bottom: 20px; }
 @media (max-width: 600px) { .practice-picker { padding: 20px 16px; } .practice-choice { padding: 18px 14px; } }
 
-.hidden-badge{display:inline-flex;align-items:center;border-radius:5px;padding:3px 8px;background:#ecefe8;color:#596752;font-size:11px;font-weight:500;white-space:nowrap}.row-meta{flex-wrap:wrap}.row-meta .hidden-badge{color:#596752}.visibility-actions{margin:16px 0}.visibility-actions p{font-size:12px;line-height:1.9;color:#65765b}.visibility-actions .button{width:100%;white-space:normal}.question-row-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.question-row-actions .icon-button{display:grid;place-items:center;min-width:40px;min-height:44px}.visibility-toggle.is-hidden{color:#8b632d;background:#f4ebdc}.visibility-toggle.is-hidden:hover{background:#eee0c9}.history-row .hidden-badge{margin-bottom:8px}
+.hidden-badge{display:inline-flex;align-items:center;border-radius:5px;padding:3px 8px;background:#ecefe8;color:#596752;font-size:11px;font-weight:500;white-space:nowrap}.row-meta{flex-wrap:wrap}.row-meta .hidden-badge{color:#596752}.question-row-actions{display:flex;align-items:center;gap:2px;flex-shrink:0}.question-row-actions .icon-button{display:grid;place-items:center;min-width:40px;min-height:44px}.visibility-toggle.is-hidden{color:#8b632d;background:#f4ebdc}.visibility-toggle.is-hidden:hover{background:#eee0c9}.history-row .hidden-badge{margin-bottom:8px}
 /* Answer controls stay easy to tap on compact screens. */
 .answer-options{display:grid;grid-template-columns:1fr;gap:12px;margin-top:20px}.answer-options .button{width:100%;min-height:56px;padding:15px 12px;font-size:16px}.question-text-toggle{display:flex;margin:20px auto;min-height:48px;font-size:14px}.practice-question{margin:24px 28px;padding:18px;background:#f4f6ef;border-radius:8px;font-size:17px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere}.answer-details summary{min-height:44px;padding:10px 0;cursor:pointer}
 
@@ -83,7 +83,10 @@
 .practice-session .question-text-toggle { margin: 12px auto 24px; }
 .practice-session .result-actions { display: grid; gap: 10px; margin: 16px 0 0; }
 .practice-session .result-actions > .text-button { justify-self: start; min-height: 44px; margin: 0; }
-.practice-session .visibility-actions { margin: 0; }
+/* 次の問題へ, then favorite / edit / hide: stacked on PC, one row of icon buttons with short labels on phones. */
+.question-actions { display: grid; gap: 10px; }
+.question-actions .is-hidden { color: #8b632d; background: #f4ebdc; }
+.question-actions .narrow-label { display: none; }
 .practice-session .answer-form { padding-top: 6px; }
 .practice-session .question-meta { padding: 16px 28px 0; gap: 12px; flex-wrap: wrap; }
 .practice-session .question-meta > span { overflow-wrap: anywhere; }
@@ -96,6 +99,10 @@
   .practice-session .question-meta { padding: 14px 21px 0; }
   .practice-session .round-progress { margin: 14px 21px 20px; padding-top: 14px; }
   .practice-footer { padding: 16px 21px 8px; }
+  .question-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .question-actions .button { flex-direction: column; gap: 4px; min-height: 58px; padding: 8px 2px; white-space: nowrap; }
+  .question-actions .wide-label { display: none; }
+  .question-actions span.narrow-label { display: inline; }
 }
 .question-row .question-text-toggle{display:block;width:100%;padding:0;margin:0;background:none;color:inherit;font:inherit;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;cursor:pointer}.question-row .question-text-toggle:hover{color:#4e6753}
 .library-card.has-floating-action{margin-bottom:76px}

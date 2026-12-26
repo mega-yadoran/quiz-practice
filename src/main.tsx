@@ -296,6 +296,8 @@ function ReviewEntry(props: PracticeProps) {
     </>}
   </section>;
 }
+// Judged answers keep the wording they were asked with; this is what the result screen shows after an edit.
+const editedFields = ({ text, answer, aliases, note, source, collection, majorCategory, minorCategory, category }: Question) => ({ text, answer, aliases, note, source, collection, majorCategory, minorCategory, category });
 function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mode = 'practice', silent }: PracticeProps & { collection: string | null; favoriteOnly: boolean; mode?: 'practice' | 'review'; silent: boolean }) {
   const reviewMode = mode === 'review';
   const setSilent = (on: boolean) => updateQuery({ silent: on ? '1' : null }, true);
@@ -317,6 +319,8 @@ function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mo
   const pendingCorrect = useRef('');
   const [correctSoundError, setCorrectSoundError] = useState(false);
   const [showText, setShowText] = useState(false);
+  const [edited, setEdited] = useState<{ attemptId: string; fields: ReturnType<typeof editedFields> } | null>(null);
+  const route = useRoute();
   const pushAudio = useRef<HTMLAudioElement | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const watchdog = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -481,8 +485,28 @@ function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mo
     }
     setStage('answering'); setTimeout(() => input.current?.focus(), 0);
   };
-  const a = state?.attempt;
+  const a = state?.attempt && edited?.attemptId === state.attempt.id ? { ...state.attempt, ...edited.fields } : state?.attempt;
   const answered = Boolean(a?.answered);
+  const latestState = () => {
+    if (reviewMode) return api<ReviewState>('/review');
+    const query = new URLSearchParams();
+    if (collection !== null) query.set('collection', collection);
+    if (favoriteOnly) query.set('favorite', '1');
+    return api<PracticeState>('/practice' + (query.size ? '?' + query : ''));
+  };
+  // ?edit=<attempt ID> opens the editor, so the browser's back button closes it. Tied to the attempt so that
+  // going forward again never opens the editor, and the answer, of another question.
+  const pageParams = new URLSearchParams(route.search);
+  pageParams.delete('edit');
+  const pageUrl = route.pathname + '?' + pageParams;
+  const editing = answered && route.params.get('edit') === a!.id;
+  const showEdited = () => void run(async () => {
+    const [question, latest] = await Promise.all([api<Question>('/questions/' + encodeURIComponent(a!.questionId)), latestState()]);
+    setEdited({ attemptId: a!.id, fields: editedFields(question) });
+    // Moving the question to another collection restarts the round, but the result on screen stays.
+    setState({ ...latest, attempt: a! });
+    refresh();
+  });
   const review = reviewMode ? (state as ReviewState | null)?.review : undefined;
   const rate = (rating: ReviewRating) => void run(async () => { setState(await api<ReviewState>('/review/rate', { method: 'POST', body: { attemptId: a!.id, rating } })); refresh(); });
   const progress = state ? Math.max(0, state.seen - (a && !a.answered ? 1 : 0)) : 0;
@@ -512,13 +536,16 @@ function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mo
             {a.note && <p className="question-note">{a.note}</p>}{a.source && <p className="source">出典・メモ：{a.source}</p>}
             {state.completed && state.total > 0 && <div className="round-complete"><strong>すべての問題を一巡しました。</strong></div>}
             <div className="result-actions">
-              {!a.correct && !a.skipped && <button className="text-button" disabled={busy} onClick={() => void run(async () => { unlockAudio(); receiveResult(await api(`/attempts/${a.id}/override`, { method: 'POST', body: {} })); refresh(); })}>正解扱いに変更</button>}
+              {!a.correct && !a.skipped && <button className="text-button" disabled={busy} onClick={() => void run(async () => { unlockAudio(); const result = await api<PracticeState>(`/attempts/${a.id}/override`, { method: 'POST', body: {} }); receiveResult(result.attempt ? result : { ...result, attempt: { ...a, correct: true, overridden: true } }); refresh(); })}>正解扱いに変更</button>}
               {review?.rating && review.reviewedAt && (review.options.length > 1
                 ? <div className="rating-buttons" role="group" aria-label="覚え具合">{review.options.map(o => <button key={o.rating} type="button" className={`rating-button${review.rating === o.rating ? ' selected' : ''}`} aria-pressed={review.rating === o.rating} disabled={busy} onClick={() => rate(o.rating)}><strong>{ratingLabel[o.rating]}</strong><small>{intervalLabel(review.reviewedAt!, o.due)}</small></button>)}</div>
                 : !!review.options[0] && <p className="review-next" role="status">次の出題：{intervalLabel(review.reviewedAt, review.options[0].due)}</p>)}
               <button className="button primary wide" disabled={busy} onClick={() => next(state.completed)}>{busy ? '準備しています…' : reviewMode ? '次の問題へ' : !state.total ? '出題できる問題を確認する' : state.completed ? '次の一巡を始める' : '次の問題へ'}<Icon name="arrow" /></button>
-              <div className="visibility-actions">{a.hidden ? <p role="status"><span className="hidden-badge">非表示</span> 練習では出題されません。問題を管理から再表示できます。</p> : <button className="button secondary" disabled={busy} onClick={() => void run(async () => { await api('/questions/' + encodeURIComponent(a.questionId) + '/visibility', { method: 'PUT', body: { hidden: true } }); const query = new URLSearchParams(); if (collection !== null) query.set('collection', collection); if (favoriteOnly) query.set('favorite', '1'); const latest = reviewMode ? await api<ReviewState>('/review') : await api<PracticeState>('/practice' + (query.size ? '?' + query : '')); setState({ ...latest, attempt: { ...a, hidden: true } }); refresh(); })}>この問題を再表示しない</button>}</div>
-              <button className={`button secondary ${a.favorite ? 'is-favorite' : ''}`} disabled={busy} onClick={() => void run(async () => { await api(`/favorites/${a.questionId}`, { method: 'PUT', body: a.favorite ? { favorite: false } : { favorite: true, attemptId: a.id } }); setState({ ...state, attempt: { ...a, favorite: !a.favorite } }); refresh(); })}><Icon name="star" fill={a.favorite} />{a.favorite ? 'お気に入り済み' : 'お気に入りに追加'}</button>
+              <div className="question-actions">
+                <button className={`button secondary ${a.favorite ? 'is-favorite' : ''}`} disabled={busy} onClick={() => void run(async () => { await api(`/favorites/${a.questionId}`, { method: 'PUT', body: a.favorite ? { favorite: false } : { favorite: true, attemptId: a.id } }); setState({ ...state, attempt: { ...a, favorite: !a.favorite } }); refresh(); })}><Icon name="star" fill={a.favorite} /><span className="wide-label">{a.favorite ? 'お気に入り済み' : 'お気に入りに追加'}</span><span className="narrow-label">{a.favorite ? 'お気に入り済' : 'お気に入り'}</span></button>
+                <button className="button secondary" disabled={busy} onClick={() => go(pageUrl + '&edit=' + encodeURIComponent(a.id), false, true)}><Icon name="edit" />編集する</button>
+                <button className={`button secondary ${a.hidden ? 'is-hidden' : ''}`} title={a.hidden ? '押すと非表示を解除' : undefined} disabled={busy} onClick={() => void run(async () => { await api('/questions/' + encodeURIComponent(a.questionId) + '/visibility', { method: 'PUT', body: a.hidden ? { hidden: false, keepProgress: true } : { hidden: true } }); setState({ ...await latestState(), attempt: { ...a, hidden: !a.hidden } }); refresh(); })}><Icon name="mute" /><span className="wide-label">{a.hidden ? '非表示を解除する' : 'この問題を再表示しない'}</span><span className="narrow-label">{a.hidden ? '非表示済' : '非表示'}</span></button>
+              </div>
             </div>
           </div> : <>
             {silent && stage !== 'answering' ? <p className="visible-question practice-question typing-question">{Array.from(a.text).slice(0, typed).join('')}{typed < Array.from(a.text).length && <span className="typing-caret" aria-hidden="true" />}</p>
@@ -535,7 +562,7 @@ function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mo
             {a.retryRequested && <p className="notice" role="status">もう一回</p>}
             {stage === 'answering' && <form className="answer-form" onSubmit={e => { e.preventDefault(); void submit(); }}><label htmlFor="answer">あなたの答え</label><div className="answer-input-row"><input ref={input} id="answer" value={answer} onChange={e => setAnswer(e.target.value)} placeholder="答えを入力" autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={500} enterKeyHint="done" disabled={busy} /><button className="button primary" type="submit" disabled={busy || !answer.trim()}>判定する<Icon name="arrow" size={18} /></button></div><div className="answer-options">{!silent && <button className="button secondary" type="button" disabled={busy || preparing} onClick={start}><Icon name="volume" size={20} />もう一度聴く</button>}<button className="button secondary" type="button" disabled={busy} onClick={() => void submit(true)}>わからない・正解を見る</button></div></form>}
           </>}
-          <div className="question-meta"><span>QUESTION {a.hidden ? '—' : String(reviewMode ? state.seen + (answered ? 0 : 1) : state.seen).padStart(2, '0')}</span>{answered && <span>{[practiceLabel(a.collection), [a.majorCategory, a.minorCategory].filter(Boolean).join(' / ') || a.category].filter(Boolean).join(' / ')}</span>}</div>
+          <div className="question-meta"><span>QUESTION {a.hidden || (answered && !state.seen) ? '—' : String(reviewMode ? state.seen + (answered ? 0 : 1) : state.seen).padStart(2, '0')}</span>{answered && <span>{[practiceLabel(a.collection), [a.majorCategory, a.minorCategory].filter(Boolean).join(' / ') || a.category].filter(Boolean).join(' / ')}</span>}</div>
           {review ? <div className="round-progress"><div><span>今日の残り</span><strong>{state.total}<span> 問（再出題 {review.counts.learning}・復習 {review.counts.review}・新規 {review.counts.new}）</span></strong></div><progress value={review.doneToday} max={review.doneToday + state.total || 1} aria-label="今日の復習の進み具合" /></div>
             : <div className="round-progress"><div><span>今回の進み具合</span><strong>{progress}<span> / {state.total} 問</span></strong></div><progress value={progress} max={state.total || 1} aria-label="今回の進み具合" /></div>}
         </>}
@@ -549,6 +576,7 @@ function Practice({ settings, refresh, onQuestions, collection, favoriteOnly, mo
 
     </div>
     {!answered && stage === 'reading' && <div className="buzzer-area"><button className="buzzer-button" onClick={stop} aria-label="解答する：読み上げを停止"><span className="buzzer-cap" aria-hidden="true" /></button></div>}
+    {editing && a && <RoutedQuestionEditor key={a.id} id={a.questionId} showDetails onClose={() => closeRoute(pageUrl)} onSaved={() => { closeRoute(pageUrl); showEdited(); }} />}
   </div>;
 }
 function Stat({ label, value, unit, icon }: { label: string; value?: number; unit: string; icon: string }) {

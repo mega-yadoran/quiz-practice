@@ -7,6 +7,7 @@ describe('出題の非表示設定', () => {
     expect(visibilitySchema.parse({ hidden: true })).toEqual({ hidden: true });
     expect(visibilitySchema.parse({ hidden: false })).toEqual({ hidden: false });
     for (const hidden of [undefined, null, 0, 1, 'true', 'false']) expect(visibilitySchema.safeParse({ hidden }).success).toBe(false);
+    expect(visibilitySchema.safeParse({ hidden: false, keepProgress: 'true' }).success).toBe(false);
   });
   it('未認証と外部サイトからの変更を拒否する', async () => {
     const path = '/api/questions/test/visibility';

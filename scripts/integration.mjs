@@ -327,6 +327,29 @@ try {
   const missingVisibility = await fetch(base + '/api/questions/missing/visibility', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden: true }) });
   assert.equal(missingVisibility.status, 404);
 
+  // Undoing from the result screen keeps every round, except one where hiding cancelled this question.
+  const undoBook = '非表示の解除テスト';
+  await request('/import', 'POST', ['a', 'b', 'c'].map(k => ({ id: 'undo-' + k, text: '解除の確認' + k, answer: 'A', collection: undoBook })));
+  const undoFirst = await startScope(undoBook);
+  const undoId = undoFirst.attempt.questionId;
+  await request('/attempts/' + undoFirst.attempt.id + '/answer', 'POST', { answer: 'A' });
+  const otherPending = await startScope('');
+  const allPending = await startScope(null);
+  await hide(undoId, true);
+  const undo = () => request('/questions/' + undoId + '/visibility', 'PUT', { hidden: false, keepProgress: true });
+  await undo(); await undo();
+  const undone = await request(scopeUrl(undoBook));
+  assert.equal(undone.attempt.id, undoFirst.attempt.id, '解除後も同じ一巡の結果を表示');
+  assert.deepEqual([undone.attempt.hidden, undone.seen, undone.total], [false, 1, 3], '解除で進み具合を維持');
+  assert.equal((await request(scopeUrl(''))).attempt.id, otherPending.attempt.id);
+  if (allPending.attempt.questionId !== undoId) assert.equal((await request('/practice')).attempt.id, allPending.attempt.id, '他の範囲の未回答も維持');
+  const undoSecond = await startScope(undoBook);
+  assert.notEqual(undoSecond.attempt.questionId, undoId, '解答済みの問題を同じ一巡で再出題しない');
+  const cancelledId = undoSecond.attempt.questionId;
+  await hide(cancelledId, true);
+  await request('/questions/' + cancelledId + '/visibility', 'PUT', { hidden: false, keepProgress: true });
+  assert.equal((await request(scopeUrl(undoBook))).round, 0, '未回答を中止した一巡は出題し直せるようリセット');
+
   // Favorite practice is an independent, resumable scope with the same answer safeguards.
   for (const q of (await request('/questions?favorite=1')).questions) await request('/favorites/' + q.id, 'PUT', { favorite: false });
   assert.equal((await request('/practice/next', 'POST', { favoriteOnly: true })).total, 0);

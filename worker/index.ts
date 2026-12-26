@@ -214,9 +214,16 @@ app.put('/api/questions/:id', async c => {
   return c.json({ ok: true });
 });
 app.put('/api/questions/:id/visibility', async c => {
-  const { hidden } = visibilitySchema.parse(await c.req.json());
-  const result = await c.env.DB.prepare("UPDATE questions SET hidden=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND deleted_at IS NULL")
-    .bind(hidden ? 1 : 0, c.req.param('id')).run();
+  const { hidden, keepProgress } = visibilitySchema.parse(await c.req.json());
+  const db = c.env.DB, id = c.req.param('id');
+  const update = db.prepare("UPDATE questions SET hidden=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND deleted_at IS NULL").bind(hidden ? 1 : 0, id);
+  // The practice_restored trigger restarts rounds with invalidated=0. To undo without that, set them aside as 2 within
+  // the same transaction. Rounds where hiding cancelled this question still restart; it could not be asked in them again.
+  const [result] = !hidden && keepProgress ? (await db.batch([
+    db.prepare('UPDATE rounds SET invalidated=2 WHERE invalidated=0 AND review=0 AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.round_id=rounds.id AND a.question_id=? AND a.cancelled=1)').bind(id),
+    update,
+    db.prepare('UPDATE rounds SET invalidated=0 WHERE invalidated=2'),
+  ])).slice(1) : [await update.run()];
   if (!result.meta.changes) return c.json({ error: '問題が見つかりません。' }, 404);
   return c.json({ hidden });
 });
